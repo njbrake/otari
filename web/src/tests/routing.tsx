@@ -174,7 +174,8 @@ export function mockApi(
     explain?: ExplainPolicyResponse
     // What /api/v1/organizations/me/routing-policies/traffic answers.
     traffic?: NameTraffic[]
-    // The keys either key surface lists, which name the Sent by filter's options.
+    // The keys either key surface lists: the Sent by filter's options and the
+    // Test section's "as this caller" picker.
     keys?: ApiKey[]
   } = {},
 ) {
@@ -358,6 +359,14 @@ export function mockApi(
             ),
           ),
         )
+      }
+      // Both key surfaces answer the same shape, so one branch covers the
+      // operator's `/keys` and a member's `/organizations/me/keys`.
+      if (
+        url.includes(`${API_ROOT}/keys`) ||
+        url.includes(`${API_ROOT}/organizations/me/keys`)
+      ) {
+        return jsonResponse(opts.keys ?? [])
       }
       if (url.includes(`${API_ROOT}/users`)) return jsonResponse(USERS)
       if (url.includes(`${API_ROOT}/models`))

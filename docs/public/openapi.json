@@ -3694,6 +3694,17 @@
       "BulkInvitationFailurePublic": {
         "description": "An address the bulk invite could not invite, and why.",
         "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
           "detail": {
             "title": "Detail",
             "type": "string"
@@ -8900,6 +8911,30 @@
           "models"
         ],
         "title": "DiscoverableProvider",
+        "type": "object"
+      },
+      "DroppedCandidateRecord": {
+        "description": "One candidate a request's plan left out before dispatch, and why.",
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "selector": {
+            "title": "Selector",
+            "type": "string"
+          }
+        },
+        "required": [
+          "selector",
+          "reason",
+          "detail"
+        ],
+        "title": "DroppedCandidateRecord",
         "type": "object"
       },
       "DroppedResponse": {
@@ -14962,10 +14997,9 @@
         "type": "object"
       },
       "MailReadiness": {
-        "description": "How far an email carrying a link back to this deployment gets.\n\nThe members are exclusive and cover every deployment.\n``none`` means no message is sent at all.\n``sends_only`` means a message is sent and no link the recipient can open reaches them.\n``delivers`` means the recipient's mailbox receives it.",
+        "description": "Whether this deployment is configured to put a link into somebody's inbox.\n\nThe members are exclusive and cover every deployment.\n``none`` means no message is sent at all.\n``delivers`` means a message is sent to the address it names, which is what the\nconfiguration permits rather than what a mail server went on to do with it.\nWhether a send succeeds is :meth:`Mailer.send`'s answer, once.\n\nNOTE: An operator confirms a real end-to-end delivery through the mail test\nsurface. This value never stands for a send that has been tried.",
         "enum": [
           "none",
-          "sends_only",
           "delivers"
         ],
         "title": "MailReadiness",
@@ -15017,12 +15051,12 @@
             "title": "Public Base Url"
           },
           "ready": {
-            "description": "Whether a message carrying a link back to this deployment can be sent, which is what every message the control plane sends needs. True for a transport that delivers to nobody. The 'mail' field on /api/v1/bootstrap tells those apart.",
+            "description": "Whether an email carrying a link back to this deployment reaches its recipient, which is what every message the control plane sends needs.",
             "title": "Ready",
             "type": "boolean"
           },
           "transport": {
-            "description": "The transport a send would use: 'smtp', 'console' (logged, not delivered), or 'none'.",
+            "description": "The transport a send would use: 'smtp' or 'none'.",
             "title": "Transport",
             "type": "string"
           }
@@ -16422,6 +16456,72 @@
           "purpose_hint"
         ],
         "title": "McpServerSummary",
+        "type": "object"
+      },
+      "McpServerWorkspaceSettings": {
+        "description": "One workspace's settings on its organization's server, and whether the workspace reaches it.",
+        "properties": {
+          "attach_by_default": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the workspace attaches it; null takes the server's own",
+            "title": "Attach By Default"
+          },
+          "enabled": {
+            "description": "The workspace's own switch",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "everyone_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What every key of the workspace may call; null takes the server's own",
+            "title": "Everyone Tools"
+          },
+          "organization_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The organization's limit for the workspace, which caps every rule set here; null sets none",
+            "title": "Organization Tools"
+          },
+          "reached": {
+            "description": "The workspace's requests reach the server: neither the organization nor the workspace turned it off here, and the server itself is on",
+            "title": "Reached",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "reached",
+          "enabled",
+          "everyone_tools",
+          "attach_by_default",
+          "organization_tools"
+        ],
+        "title": "McpServerWorkspaceSettings",
         "type": "object"
       },
       "McpServersResponse": {
@@ -25785,6 +25885,33 @@
         "title": "RotateMasterKeyResponse",
         "type": "object"
       },
+      "RoutingPlanRecord": {
+        "description": "Why a request's plan looked the way it did, as its row recorded it.\n\nWritten only when there is something to say, so a routed request whose plan\ndropped nothing and whose router did not decline carries null instead.",
+        "properties": {
+          "declined": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The router's own reason for not choosing, when it was asked and declined.",
+            "title": "Declined"
+          },
+          "dropped": {
+            "description": "The candidates that never became attempts, each with the reason it was left out.",
+            "items": {
+              "$ref": "#/components/schemas/DroppedCandidateRecord"
+            },
+            "title": "Dropped",
+            "type": "array"
+          }
+        },
+        "title": "RoutingPlanRecord",
+        "type": "object"
+      },
       "RoutingTrafficResponse": {
         "description": "The traffic sent under the routing policies the caller may see.",
         "properties": {
@@ -31658,6 +31785,16 @@
             ],
             "title": "Requested Model"
           },
+          "routing_plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RoutingPlanRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "selection_reason": {
             "anyOf": [
               {
@@ -34425,12 +34562,13 @@
             "type": "boolean"
           },
           "decided_by": {
-            "description": "The key's own grant, its owner's, the server's everyone_tools, or the server itself (disabled, or its allowed_tools leaves the tool out)",
+            "description": "The key's own grant, its owner's, the server's everyone_tools, the server itself (disabled, or its allowed_tools leaves the tool out), or on an organization's server the organization's limit for the workspace",
             "enum": [
               "key",
               "user",
               "everyone",
-              "server"
+              "server",
+              "organization"
             ],
             "title": "Decided By",
             "type": "string"
@@ -34840,6 +34978,17 @@
             "description": "The HTTP status the server refused with, if any",
             "title": "Http Status"
           },
+          "last_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceMcpServerLastFailure"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The most recent contact that got no answer, however long ago; null if none is known"
+          },
           "missing_allowed_tools": {
             "description": "Allow-listed names the server did not offer",
             "items": {
@@ -34857,8 +35006,10 @@
             "type": "array"
           },
           "status": {
+            "description": "failing: the last contact got no answer. degraded: the last contact got one, but another failed within the last 60 minutes. healthy: neither",
             "enum": [
               "healthy",
+              "degraded",
               "failing"
             ],
             "title": "Status",
@@ -34947,6 +35098,21 @@
             "title": "Name",
             "type": "string"
           },
+          "organization_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On an organization's server, its limit for this workspace, which caps every rule; null sets none",
+            "title": "Organization Tools"
+          },
           "read_tools": {
             "description": "The server's tools labeled read, which '@read' in tools stands for",
             "items": {
@@ -34979,6 +35145,36 @@
           "allowed_tools"
         ],
         "title": "WorkspaceMcpServerKeyAccess",
+        "type": "object"
+      },
+      "WorkspaceMcpServerLastFailure": {
+        "description": "The most recent time the gateway could not get an answer from the server, and why.",
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/CheckFailure"
+          },
+          "failed_at": {
+            "title": "Failed At",
+            "type": "string"
+          },
+          "http_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The HTTP status the server refused with, if any",
+            "title": "Http Status"
+          }
+        },
+        "required": [
+          "failed_at",
+          "error"
+        ],
+        "title": "WorkspaceMcpServerLastFailure",
         "type": "object"
       },
       "WorkspaceMcpServerLogoPublic": {
@@ -35222,6 +35418,17 @@
             "title": "Id",
             "type": "string"
           },
+          "in_workspace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/McpServerWorkspaceSettings"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On an organization's server read through a workspace: that workspace's own settings on it, and the organization's limit there. The fields above are the organization's definition"
+          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -35332,6 +35539,45 @@
           "updated_at"
         ],
         "title": "WorkspaceMcpServerPublic",
+        "type": "object"
+      },
+      "WorkspaceMcpServerSettingsUpdate": {
+        "description": "A change to a workspace's own settings on its organization's server. A field left out keeps what is stored.",
+        "properties": {
+          "attach_by_default": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether every request of the workspace gets the server; null takes the server's",
+            "title": "Attach By Default"
+          },
+          "enabled": {
+            "description": "The workspace's own switch: false turns the server off for this workspace",
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "everyone_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Tool patterns every key of the workspace may call; [] denies everyone; null takes the server's",
+            "title": "Everyone Tools"
+          }
+        },
+        "title": "WorkspaceMcpServerSettingsUpdate",
         "type": "object"
       },
       "WorkspaceMcpServerUpdate": {
@@ -47381,7 +47627,7 @@
     },
     "/api/v1/models": {
       "get": {
-        "description": "List all available models, one entry per model however many providers serve it.\n\nEach `id` is the model's catalog id (`deepseek/deepseek-v4.1-flash`), which a\nrequest sends as `model` to let the gateway choose the provider: it tries the\nmodel's offerings best first and falls back down the list. An entry's price,\ntoken limits and capabilities are those of the offering tried first, at the\ncaller's own rate; a token limit that offering does not know is the smallest\nthe model's other offerings report, and an output limit filled that way is\ncapped at the entry's context window. A value nobody knows is omitted rather\nthan sent as null.\n\nAliases and routing policies are listed beside the models. An\n`instance:model` selector still pins a request to one provider, and\nGET /api/v1/catalog/models/{model_id} lists the offerings of a model.",
+        "description": "List all available models, one entry per model however many providers serve it.\n\nEach `id` is the model's catalog id (`deepseek/deepseek-v4.1-flash`), which a\nrequest sends as `model` to let the gateway choose the provider: it tries the\nmodel's offerings best first and falls back down the list. An entry's price,\ntoken limits and capabilities are those of the offering tried first, at the\ncaller's own rate; a token limit or capability that offering does not know\ncomes from the model's other offerings, the smallest limit or the parameters\nthe first of them reports, and an output limit filled that way is capped at\nthe entry's context window. A field no offering reports is read\nfrom models.dev's entry for the model, preferring the vendor's own, so a\nmodel reached on an organization's key to an OpenAI-compatible endpoint is\ndescribed too. A value nobody knows is omitted rather than sent as null.\n\nAliases and routing policies are listed beside the models. An\n`instance:model` selector still pins a request to one provider, and\nGET /api/v1/catalog/models/{model_id} lists the offerings of a model.",
         "operationId": "models-list_models",
         "parameters": [
           {
@@ -75737,6 +75983,144 @@
           }
         ],
         "summary": "Get My Workspace Mcp Server Tools",
+        "tags": [
+          "mcp-servers"
+        ]
+      }
+    },
+    "/api/v1/workspaces/{workspace_id}/mcp-servers/{server_id}/override": {
+      "delete": {
+        "description": "Take this workspace's own settings off its organization's server, so it inherits the server's. Idempotent.\n\nOrganization owners/admins or this workspace's owners/admins. The organization's limit for the workspace stays.",
+        "operationId": "mcp-servers-clear_workspace_mcp_server_override",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Server Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceMcpServerPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No organization server by that id reaches the workspace. A workspace's own server is a 404 here too: it is changed with `PATCH /{server_id}`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "XApiKeyAuth": []
+          }
+        ],
+        "summary": "Clear Workspace Mcp Server Override",
+        "tags": [
+          "mcp-servers"
+        ]
+      },
+      "patch": {
+        "description": "Change this workspace's own settings on its organization's server.\n\nOrganization owners/admins or this workspace's owners/admins. Sets only the fields sent; one left out\nkeeps what is stored, so two admins changing different settings do not undo each other. `enabled` is\nthe workspace's switch and is never null. `everyone_tools` and `attach_by_default` take null to follow\nthe server's own again. The organization's limit for the workspace stays, and caps what is set here.",
+        "operationId": "mcp-servers-set_workspace_mcp_server_override",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "server_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Server Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceMcpServerSettingsUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceMcpServerPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No organization server by that id reaches the workspace. A workspace's own server is a 404 here too: it is changed with `PATCH /{server_id}`."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "ApiKeyAuth": []
+          },
+          {
+            "XApiKeyAuth": []
+          }
+        ],
+        "summary": "Set Workspace Mcp Server Override",
         "tags": [
           "mcp-servers"
         ]
