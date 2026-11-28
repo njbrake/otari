@@ -2,7 +2,7 @@
 
 Otari serves an OpenAPI document at `/api/v1/openapi.json` and interactive API
 docs at `/api/v1/docs` by default. The repository also commits the generated
-[OpenAPI specification](https://github.com/mozilla-ai/otari/blob/342a93e6b5c4a9a7beac202476aa2e344bec40f0/docs/public/openapi.json), the source of truth for paths,
+[OpenAPI specification](https://github.com/mozilla-ai/otari/blob/52b91dea151b7ca28a2b9543f6f0f2818631532a/docs/public/openapi.json), the source of truth for paths,
 parameters, and schemas.
 
 ## Base URL
@@ -803,7 +803,7 @@ for it works against Otari with its base URL changed. `include_raw` and
   a call that names it runs on it in any case; any other name is a 400 listing
   it. The deployment pays: it is priced under `otari:web_search`, and an
   `allowed_tools` grants it by that name. Once any search tool exists, the
-  legacy backend is neither served nor listed here.
+  search the legacy settings describe is neither served nor listed here.
 - The access check reads the key's `allowed_tools`, else its user's, for the
   tool's name or `*`. With neither set, it follows the key's model access, or
   its user's when the key has none: unrestricted model access runs every search
