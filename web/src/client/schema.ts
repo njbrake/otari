@@ -2417,8 +2417,9 @@ export interface paths {
          * @description Ask the provider again and offer whatever is newly listed.
          *
          *     Nothing already offered is removed. A model the provider no longer lists
-         *     is flagged as delisted, and the flag clears when the provider lists it
-         *     again. New models follow the offer rule, seeded with the community default
+         *     is flagged as delisted, and switched off when three listings in a row lack
+         *     it. When the provider lists it again the flag clears, and a model switched
+         *     off for that reason is served again. New models follow the offer rule, seeded with the community default
          *     price and off when nothing prices them. A seeded price nobody changed moves
          *     with the default. An offered model whose stored price has since been
          *     deleted is seeded again, or switched off where the default does not price
@@ -2467,8 +2468,9 @@ export interface paths {
          * Switch Hosted Vendor Models
          * @description Switch every model of one vendor on or off at once.
          *
-         *     Switching on serves only the models that have a price; the rest stay off and are counted
-         *     as skipped. ``only_unpriced`` with switching off withholds only the models served without a price.
+         *     Switching on serves only the models that have a price and that the provider neither refused
+         *     nor delisted; the rest stay off and are counted as skipped. ``only_unpriced`` with switching off
+         *     withholds only the models served without a price.
          */
         post: operations["hosted-providers-switch_hosted_vendor_models"];
         delete?: never;
@@ -15598,6 +15600,8 @@ export interface components {
              * @enum {string}
              */
             source: "database" | "config";
+            /** Switched Off */
+            switched_off?: string[];
         };
         /**
          * HostedCatalogRefreshPublic
@@ -15719,7 +15723,8 @@ export interface components {
          *     ``enabled`` is the serving switch; a model offered without a discoverable
          *     price starts off. ``disabled_reason`` says why a model is off: ``unpriced``
          *     while it waits for a rate, ``operator`` when an operator switched it off,
-         *     ``unavailable`` when its provider refused to serve it. ``delisted_since``
+         *     ``unavailable`` when its provider refused to serve it, ``delisted`` when
+         *     its provider's listing went without it for three refreshes in a row. ``delisted_since``
          *     is when a refresh first found the provider's listing without the model,
          *     and None while the provider lists it. ``type`` is the
          *     kind of model, from models.dev, and None when it does not know.
@@ -15745,7 +15750,7 @@ export interface components {
             /** Delisted Since */
             delisted_since?: string | null;
             /** Disabled Reason */
-            disabled_reason?: ("unpriced" | "operator" | "unavailable") | null;
+            disabled_reason?: ("unpriced" | "operator" | "unavailable" | "delisted") | null;
             /** Enabled */
             enabled: boolean;
             /**
@@ -15852,7 +15857,8 @@ export interface components {
          * @description What a refresh did: the models newly offered, the seeded rates it moved, and the list's new size.
          *
          *     ``delisted`` names the offered models the provider's listing did not
-         *     name. It is empty where a missing model says nothing: a provider that
+         *     name, and ``switched_off`` those among them this refresh stopped serving,
+         *     as the third listing in a row without them. Both are empty where a missing model says nothing: a provider that
          *     serves unlisted models, one that cannot list, and a failed or empty listing.
          *
          *     Failure is a field rather than a status, for the reason
@@ -15875,6 +15881,8 @@ export interface components {
             error?: string | null;
             /** Repriced */
             repriced: string[];
+            /** Switched Off */
+            switched_off?: string[];
         };
         /**
          * HostedPriceResetChangePublic
@@ -16388,11 +16396,17 @@ export interface components {
          * @description What a vendor-wide switch did: how many models it changed, and how many it left off.
          *
          *     ``skipped_unpriced`` counts those left off for want of a rate, ``skipped_unavailable``
-         *     those the provider refused to serve, which an operator switches on one at a time.
+         *     those the provider refused to serve and ``skipped_delisted`` those it no longer lists,
+         *     which an operator switches on one at a time.
          */
         HostedVendorModelsSwitchPublic: {
             /** Changed */
             changed: number;
+            /**
+             * Skipped Delisted
+             * @default 0
+             */
+            skipped_delisted: number;
             /**
              * Skipped Unavailable
              * @default 0
