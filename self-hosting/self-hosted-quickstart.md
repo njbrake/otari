@@ -2,7 +2,7 @@
 
 In this tutorial you run Otari on your own machine with Docker Compose, connect
 it to OpenAI, and send your first request through it. For a throwaway container
-with no clone, see the [README quickstart](https://github.com/mozilla-ai/otari/blob/52b91dea151b7ca28a2b9543f6f0f2818631532a/README.md#quickstart) instead.
+with no clone, see the [README quickstart](https://github.com/mozilla-ai/otari/blob/55e6a2c1d3fe86e878d0ab9436b8790d2c55d67a/README.md#quickstart) instead.
 
 You need:
 
@@ -114,7 +114,7 @@ The answer is an OpenAI-style chat completion, with the model's reply in
 ## 7. See it in the dashboard
 
 Open <http://localhost:8000/> and sign in with your master key (`echo
-$OTARI_MASTER_KEY` prints it). Open **Sessions**, then its **Requests** view, to
+$OTARI_MASTER_KEY` prints it). Open **Traces**, then its **Requests** view, to
 see your request with its model, tokens and cost. The OpenAI provider is under
 **Deployment**, **Hosted providers**, in the account menu.
 

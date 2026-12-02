@@ -2,7 +2,7 @@
 
 Otari serves an OpenAPI document at `/api/v1/openapi.json` and interactive API
 docs at `/api/v1/docs` by default. The repository also commits the generated
-[OpenAPI specification](https://github.com/mozilla-ai/otari/blob/52b91dea151b7ca28a2b9543f6f0f2818631532a/docs/public/openapi.json), the source of truth for paths,
+[OpenAPI specification](https://github.com/mozilla-ai/otari/blob/55e6a2c1d3fe86e878d0ab9436b8790d2c55d67a/docs/public/openapi.json), the source of truth for paths,
 parameters, and schemas.
 
 ## Base URL
@@ -38,7 +38,14 @@ Leaving `/api` off is the most common mistake:
   the same path under `/api/v1`.
 
 An otari.ai key belongs to one region. Sent to the other region's URL, it
-answers `421` naming the host it belongs to.
+answers `421` naming the host it belongs to, before the request reaches a model.
+Each region is a separate account, so signing up on both hosts gives two accounts
+with separate keys and separate wallets: a key from one region never spends the
+other region's balance.
+
+A client that can log in should choose the region there rather than setting the
+URL by hand, so the region travels with the stored key. [pi](https://docs.otari.ai/guides/integrations/pi) asks for it
+at `/login otari`, and [oh-my-pi](https://docs.otari.ai/guides/integrations/oh-my-pi) from omp 19.2.0.
 
 OTLP ingest is a sibling of the API at `/otlp`: point
 `OTEL_EXPORTER_OTLP_ENDPOINT` at `http://localhost:8000/otlp` and the exporter
@@ -817,7 +824,7 @@ for it works against Otari with its base URL changed. `include_raw` and
 |---|---|---|
 | `query` | string, required | What to search for. |
 | `search_tool_name` | string | The tool, when the path does not name one. |
-| `max_results` | integer, at least 1 | How many results. 10 when unset. No upper bound of Otari's own: lowered to the workspace's ceiling when its web-access policy sets one, and to the provider's own maximum (100 for Exa). |
+| `max_results` | integer, at least 1 | How many results. When unset, the `max_results` of the tool, or of the organization key when it serves the call, else an Exa tool's `numResults`, else 10. Lowered to that `max_results` when set, to the workspace's ceiling when its web-access policy sets one, and to the provider's own maximum (100 for Exa). |
 | `search_domain_filter` | up to 20 domains | Only results from these domains and their subdomains; a leading `-` excludes a domain instead. Exa filters natively; for other providers the results are filtered after the search. |
 | `country` | two-letter ISO code | Localizes results where the provider can (Exa's `userLocation`); ignored where it cannot. |
 | `max_tokens_per_page` | integer, at least 1 | The page budget, at four characters a token: it cuts every result's `snippet`, and bounds the page text Exa returns, at most 10,000 characters. Unset, a budget of 1,024 tokens cuts every provider's snippet but Exa's, whose page text that budget already bounds. |

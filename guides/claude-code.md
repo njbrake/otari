@@ -200,7 +200,7 @@ In a Claude Code session:
 The install asks for the gateway URL and an API key. The key goes to Claude
 Code's secure storage. The URL must be `https` unless the gateway runs on the
 same machine. The plugin stays active in every session after that; its
-[README](https://github.com/mozilla-ai/otari/blob/52b91dea151b7ca28a2b9543f6f0f2818631532a/plugins/otari-router/README.md) has the options and how to update.
+[README](https://github.com/mozilla-ai/otari/blob/55e6a2c1d3fe86e878d0ab9436b8790d2c55d67a/plugins/otari-router/README.md) has the options and how to update.
 
 Each spawn then leaves a dim line in the transcript naming the model Otari chose
 and why. If Otari does not answer, the subagent starts on the model it would
@@ -246,7 +246,7 @@ instead.
    ```
 
 3. Run Claude Code, ask for something that uses a tool or two, and open
-   **Sessions** in the dashboard. A short `claude -p` run can exit before its
+   **Traces** in the dashboard. A short `claude -p` run can exit before its
    last spans are sent.
 
 | Variables | What they send |
