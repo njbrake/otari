@@ -53,6 +53,8 @@ EXPECTED: dict[str, Expected] = {
     # DeepSeek returns page text only on request, so the snippet is what a hit says by default.
     "deepseek": Expected(dated={}, snippets=True),
     "exa": Expected(dated={"category": "news"}),
+    # Firecrawl returns highlights as the snippet by default, page text only under scrapeOptions, and dates no hit.
+    "firecrawl": Expected(snippets=True),
     # Keenable returns a snippet and no page text, and dates the hits it knows a publish date for. Without
     # KEENABLE_API_KEY it searches keyless, within a limit per IP address.
     "keenable": Expected(
@@ -62,11 +64,15 @@ EXPECTED: dict[str, Expected] = {
     "mojeek": Expected(dated={}, snippets=True),
     # Perplexity returns page text and no snippet, and dates the hits it knows a day for.
     "perplexity": Expected(dated={}),
+    # SearchApi returns Google's snippet and no page text, and dates no hit: a result's date is display text.
+    "searchapi": Expected(snippets=True),
     # Serply returns Google's snippet and no page text, and dates no hit.
     # Searched where SEARXNG_BASE_URL names an instance, on two engines with public APIs, which answer CI where
     # scraping engines meet CAPTCHAs. Neither has a time filter, so a search with one comes back empty.
     "searxng": Expected(dated={}, snippets=True, options={"engines": "wikinews,arxiv"}),
     "serply": Expected(snippets=True),
+    # SpecStream returns snippets, page text only with passages, and dates every news item.
+    "specstream": Expected(dated={"news": True}, snippets=True),
     # Synthetic returns page text and no snippet; it dates hits by default.
     "synthetic": Expected(dated={}),
     # Tavily returns a snippet, and page text only on request; it dates every hit on topic news.

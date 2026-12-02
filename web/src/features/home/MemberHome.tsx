@@ -204,7 +204,7 @@ export function MemberHome({
   const defaults = useWorkspaceBudgetDefaults(workspaceId)
   // Sessions cannot filter on a provider and the cuts after it, so their
   // rows open Requests.
-  const canOpenRows = cut.to === "/sessions" ? hasSessions : hasSurface("usage")
+  const canOpenRows = cut.to === "/traces" ? hasSessions : hasSurface("usage")
   const sessions = useTraceCount(
     {
       workspaceId,
@@ -436,12 +436,12 @@ export function MemberHome({
     totals: spend.series,
   })
 
-  const openTo = cut.to === "/sessions" ? "/sessions" : "/requests"
+  const openTo = cut.to === "/traces" ? "/traces" : "/requests"
   const searchFor = (row: SpendRow) => ({
     ...mySessions,
     ...rowFilter(cut.value, row),
   })
-  const open = (row: SpendRow, to: "/sessions" | "/requests" = openTo) => {
+  const open = (row: SpendRow, to: "/traces" | "/requests" = openTo) => {
     if (!rowFilter(cut.value, row)) return
     void navigate({ to, search: searchFor(row) })
   }
@@ -456,7 +456,7 @@ export function MemberHome({
         icon: FiLayers,
         run: () => open(row),
       })
-      if (openTo === "/sessions" && hasSurface("usage")) {
+      if (openTo === "/traces" && hasSurface("usage")) {
         actions.push({
           id: "requests",
           label: "See its requests",
@@ -616,7 +616,7 @@ export function MemberHome({
   return (
     <div className="flex flex-col gap-6">
       <PageIntro
-        title="Home"
+        title="Activity"
         action={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <RefreshButton
@@ -801,7 +801,7 @@ export function MemberHome({
             graphic={slot(
               sessionCount ? (
                 <Link
-                  to="/sessions"
+                  to="/traces"
                   search={mySessions}
                   className="self-start text-xs text-link underline max-sm:inline-flex max-sm:min-h-11 max-sm:items-center"
                 >

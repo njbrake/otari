@@ -44,7 +44,7 @@ export const PERSON_CUTS: {
     | "by_source_label"
     | "by_channel"
     | "by_policy"
-  to: "/sessions" | "/requests"
+  to: "/traces" | "/requests"
   filter:
     | "model"
     | "api_key_id"
@@ -62,7 +62,7 @@ export const PERSON_CUTS: {
     noun: "Model",
     dimension: "model",
     field: "by_model",
-    to: "/sessions",
+    to: "/traces",
     filter: "model",
   },
   {
@@ -71,7 +71,7 @@ export const PERSON_CUTS: {
     noun: "API key",
     dimension: "api_key",
     field: "by_api_key",
-    to: "/sessions",
+    to: "/traces",
     filter: "api_key_id",
   },
   {

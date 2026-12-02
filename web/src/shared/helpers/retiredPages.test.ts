@@ -74,7 +74,7 @@ describe("retiredUsageTarget", () => {
         user_id: "u-1",
         provider: "openai",
       }),
-    ).toEqual({ to: "/sessions", search: { range: "7d", user_id: "u-1" } })
+    ).toEqual({ to: "/traces", search: { range: "7d", user_id: "u-1" } })
   })
 })
 
@@ -125,7 +125,7 @@ describe("a Usage link scoped to the caller", () => {
       search: { scope: "mine", model: "gpt-4o" },
     })
     expect(retiredUsageTarget({ scope: "you", by: "session" })).toEqual({
-      to: "/sessions",
+      to: "/traces",
       search: { scope: "mine" },
     })
   })

@@ -27,7 +27,7 @@ export interface HomeCutDef {
   /** The usage series' `group_by` the chart splits by; none where no series splits by it. */
   groupBy?: UsageGroupBy
   /** What a row opens: Sessions where it filters on the value, else Requests. */
-  to: "/sessions" | "/requests" | "/"
+  to: "/traces" | "/requests" | "/"
 }
 
 export const HOME_CUTS: Record<HomeCut, HomeCutDef> = {
@@ -39,7 +39,7 @@ export const HOME_CUTS: Record<HomeCut, HomeCutDef> = {
     each: "person",
     dimension: "user",
     groupBy: "user_id",
-    to: "/sessions",
+    to: "/traces",
   },
   keys: {
     value: "keys",
@@ -49,7 +49,7 @@ export const HOME_CUTS: Record<HomeCut, HomeCutDef> = {
     each: "key you make",
     dimension: "api_key",
     groupBy: "api_key_id",
-    to: "/sessions",
+    to: "/traces",
   },
   models: {
     value: "models",
@@ -59,7 +59,7 @@ export const HOME_CUTS: Record<HomeCut, HomeCutDef> = {
     each: "model you use",
     dimension: "model",
     groupBy: "model",
-    to: "/sessions",
+    to: "/traces",
   },
   providers: {
     value: "providers",

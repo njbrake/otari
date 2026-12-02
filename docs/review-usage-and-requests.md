@@ -1,20 +1,20 @@
 # Review usage and requests
 
-**Home**, the page the dashboard opens on, shows what a time window cost and
+**Activity**, the page the dashboard opens on, shows what a time window cost and
 where the spend went. The per-request log is the **Requests** view of
-**Sessions**, beside its list of agent sessions (see [Sessions](sessions.md)).
+**Traces**, beside its list of agent sessions (see [Sessions](sessions.md)).
 
-## Home
+## Activity
 
 Pick the window at the top: **Today**, **Yesterday**, **7D**, **30D**, **3M** or
-**6M**; Home opens on **30D**. Days are your browser's calendar days. **Today**
+**6M**; Activity opens on **30D**. Days are your browser's calendar days. **Today**
 runs from midnight to now and **Yesterday** is the whole day before it, both
 read by the hour; the others are whole days ending with today. On a phone the
 same windows are in a select. **Refresh**, beside the window, reads every
 figure again, and the time beside it says when they were last read. **Share**
 paints the figures and the usage chart (below) into a PNG to download or copy
-to the clipboard; it is drawn in your browser and nothing is uploaded. What Home
-shows depends on your role.
+to the clipboard; it is drawn in your browser and nothing is uploaded. What
+Activity shows depends on your role.
 
 An organization owner or admin sees the whole organization, or one workspace
 picked beside the window when there is more than one.
@@ -52,7 +52,7 @@ With nothing to act on it says so in one line. The figures follow:
   when Home shows one workspace, since **Requests** lists one at a time.
 - Billed tokens, and how much of the input was read from cache.
 - **People active**: how many members spent anything in the window, and how
-  many sessions ran. **See the sessions** opens them, on the workspace Home
+  many sessions ran. **See the sessions** opens them, on the workspace Activity
   shows or on all of them.
 
 **Month against the budget** reads one calendar month at a time: its charged
@@ -144,7 +144,7 @@ Someone with no active key and no session yet is offered
 
 ### Get started
 
-On a gateway with nothing to route to and nothing served yet, Home opens with
+On a gateway with nothing to route to and nothing served yet, Activity opens with
 **Get started with Otari**. The operator is offered **Add your first provider**,
 an organization owner or admin **Add a provider key**, and anyone else is told
 to ask an owner or admin.
@@ -175,7 +175,7 @@ window.
 
 ## Requests
 
-Open **Sessions** and pick **Requests** for the per-request log. The two views
+Open **Traces** and pick **Requests** for the per-request log. The two views
 share one time range and the model, user, API key and status filters, which
 stay in place when you switch views and are kept in the URL.
 
@@ -338,8 +338,8 @@ open it, so its menu offers **Delete** where an owner's offers **Stop sharing**.
 Should its owner return to the workspace, it is theirs again. On a
 phone, **Views** sits in the same row of controls as **Filters**.
 
-The views follow the workspace selected in the dashboard. A link from Home opens
-them on the workspace Home showed instead, or on all workspaces, and a
+The views follow the workspace selected in the dashboard. A link from Activity opens
+them on the workspace Activity showed instead, or on all workspaces, and a
 **Workspace** control beside the title says which and changes it. Picking a
 workspace in the dashboard's switcher goes back to following it.
 

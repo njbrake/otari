@@ -99,14 +99,16 @@ transparent when unselected, so a selection adds no width and nothing shifts.
 | Selected | `surface-subtle` plus a 2px `border-foreground`. The one 2px rule in the product |
 | Ancestor | Full ink, no fill: the open parent of the selected child |
 
-Every row is `min-h-11` (44px) rather than vertical padding, so a two-line label
-grows the row instead of breaking the touch floor.
+Every row is `min-h-8` (32px) with a pointer and `min-h-11` (44px) on touch, set
+as a minimum rather than as vertical padding, so a two-line label grows the row
+instead of breaking the touch floor. Labels are 13px (`text-shell-label`) and the
+glyph sits 8px from its label.
 
-Expanded rail opens at `16.5rem` and, from `md` up, drags between 200 and 480px
+Expanded rail opens at `15rem` and, from `md` up, drags between 200 and 480px
 from the separator on its right edge (arrow keys nudge it 16px, a double-click
 resets it); the width is remembered per browser. Dragging it left of 136px, or
 pressing the left arrow at 200px, collapses the rail, and the same handle drags
-or steps it back out. Collapsed is `4.5rem`, icons centered in a 44px row and
+or steps it back out. Collapsed is `4.5rem`, icons centered in the same row and
 labels in a tooltip. The states are the same values at every width; only the
 label goes. Every label in a row truncates, so a narrow rail shortens labels
 rather than wrapping or overflowing.
@@ -116,13 +118,22 @@ Never hand-write a nav row. `rowStyles.ts` owns the classes and
 
 The selected row is announced as current (`aria-current="page"`), on a detail
 page too. A destination with no row of its own selects the row that stands for
-it: the workspace's guardrails select Rules, the workspace roster People
-(`railPathForPath`).
+it: the workspace roster selects People (`railPathForPath`). The workspace's
+content moderation is a band of Guardrails (`/guardrails`), not a page of its
+own, so nothing else needs a stand-in row.
 
-The workspace rail opens with its one action, **Create API key**, a primary
+The workspace rail opens with its one action, **Create API key**, a 32px primary
 button above the rows for anyone who may create a key; collapsed, it is a "+"
 named by a tooltip. Its foot carries the team budget for an organization owner
 or admin once a limit exists: spent, of how much, and a meter.
+
+The rail ends in the account band and holds no other footer row. The account
+menu above it carries **Account settings** (a person) and, for anyone who manages
+the organization, **Organization settings** (a gear) directly under it. On the
+desk the second goes to the last organization page visited and swaps the rail; in
+the phone drawer it opens the organization rail as a level inside the drawer, and
+Back returns focus to the account control. Both rows stay reachable with the rail
+collapsed, because the control that opens the menu does.
 
 ## Section headings in the rail
 

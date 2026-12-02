@@ -229,7 +229,7 @@ async function renderPerson({
   await renderWithRouter(<PersonPage personId="om-ada" />, {
     url,
     routes: [
-      { path: "/sessions", element: <LocationProbe /> },
+      { path: "/traces", element: <LocationProbe /> },
       { path: "/requests", element: <LocationProbe /> },
     ],
     shell: (
@@ -359,7 +359,7 @@ describe("A person's page", () => {
       await within(table).findByRole("link", { name: "Sessions for GPT-5" }),
     )
     const location = await screen.findByTestId("location")
-    expect(location.textContent).toMatch(/^\/sessions\?/)
+    expect(location.textContent).toMatch(/^\/traces\?/)
     const search = new URLSearchParams(
       location.textContent?.split("?")[1] ?? "",
     )

@@ -163,7 +163,7 @@ describe("Home, Where it went by model", () => {
     })
     await renderWithRouter(<TeamHome />, {
       url: "/?by=models",
-      routes: [{ path: "/sessions", element: <SessionsProbe /> }],
+      routes: [{ path: "/traces", element: <SessionsProbe /> }],
       shell: (
         <Provider>
           <DeploymentProvider
@@ -320,7 +320,7 @@ describe("Home, People active", () => {
     const sessions = within(row).getByRole("link", {
       name: "Sessions for Ada Lovelace",
     })
-    expect(sessions.getAttribute("href")).toMatch(/^\/sessions\?/)
+    expect(sessions.getAttribute("href")).toMatch(/^\/traces\?/)
     expect(sessions.getAttribute("href")).toContain("user_id=u-ada")
     // The row itself is not a press target: the two links are.
     expect(screen.queryByText(/A row opens/)).toBeNull()

@@ -10,7 +10,7 @@ established for usage reads (otari#837), applied to a write surface:
 
 * **Ownership is derived, never accepted.** A key minted here is billed to the
   caller's own attribution row (``users.user_id`` = the identity's UUID as a
-  string, the row ``get_or_create_attribution_user`` mints and the activation
+  string, the row ``ensure_attribution_user`` mints and the activation
   guide already keys on). A ``user_id`` naming anyone else is refused with 403,
   whatever the caller's role. An owner an operator has revoked through
   ``DELETE /api/v1/users`` stays revoked: this surface refuses rather than
@@ -93,11 +93,10 @@ from gateway.exceptions.organizations_exceptions import WorkspaceNotFoundError
 from gateway.models.api_keys import MAX_END_USER_BUDGETS, APIKey
 from gateway.models.tenancy import Organization, Workspace
 from gateway.models.tenancy import User as TenancyUser
-from gateway.models.users import User
 from gateway.ports.growth_signal_port import GrowthAction, GrowthActivationEvent
 from gateway.repositories.users_repository import (
     add_service_key_owner,
-    get_or_create_attribution_user,
+    ensure_attribution_user,
     member_attribution_ids,
 )
 from gateway.schemas.api_keys import FederationRuleCreate, FederationRulePublic
@@ -429,29 +428,24 @@ async def create_own_key(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    # ``get_or_create_attribution_user`` revives a soft-deleted row. That is what
-    # the membership paths calling it want (re-adding a member must find their
-    # existing owner, not mint a second one) and the wrong answer here.
     # ``DELETE /api/v1/users`` is the operator's revocation of a spend identity: it
     # soft-deletes the row and deactivates every key it holds, and the data plane
-    # then refuses a request whose owner is deleted. Reviving it is therefore
-    # restoring spend, which is not a member's to do for themselves, so this
+    # then refuses a request whose owner is deleted. Restoring spend is not a
+    # member's to do for themselves, so the row is never revived here and this
     # refuses where ``POST /api/v1/keys`` refuses the same owner.
-    revoked = (await db.execute(select(User.deleted_at).where(User.user_id == str(identity.id)))).scalar_one_or_none()
-    if revoked is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Your spend identity has been deactivated on this deployment; ask an operator to restore it.",
-        )
-
-    owner = await get_or_create_attribution_user(
+    owner = await ensure_attribution_user(
         db,
         user_id=str(identity.id),
         alias=identity.full_name or identity.email,
     )
-    # A key must not grant more than its owner's default, the same narrow-only
-    # rule the operator surface enforces. A catalog ID stands for the offerings
-    # that default covers.
+    if owner.deleted_at is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your spend identity has been deactivated on this deployment; ask an operator to restore it.",
+        )
+    # A key must not grant more than its user's default, the same narrow-only
+    # rule the operator surface enforces; here the user is always the caller.
+    # A catalog ID stands for the offerings that default covers.
     if owner.allowed_models is not None:
         try:
             allowed_models = validate_allowed_models(

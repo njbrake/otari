@@ -1,4 +1,4 @@
-import { Link, useNavigate } from "@tanstack/react-router"
+import { useNavigate } from "@tanstack/react-router"
 import { useState } from "react"
 import { FiSettings } from "react-icons/fi"
 import type { WorkspaceMcpServer } from "@/client"
@@ -10,6 +10,7 @@ import { ErrorBanner } from "@/design-system/feedback/ErrorBanner"
 import { PageLoading } from "@/design-system/feedback/PageLoading"
 import { Chip } from "@/design-system/indicators/Chip"
 import { PageIntro } from "@/design-system/layout/PageIntro"
+import { useIsOrganizationManager } from "@/features/organization/access"
 import { canManageWorkspace } from "@/features/organization/roles"
 import { McpAvailabilitySelect } from "@/features/tools/McpAvailabilitySelect"
 import { McpConnectionNoticeBanner } from "@/features/tools/McpConnectionNoticeBanner"
@@ -22,6 +23,7 @@ import {
   McpOwnAccountNotes,
   useOwnMcpAccount,
 } from "@/features/tools/McpOwnAccount"
+import { McpPromoteServer } from "@/features/tools/McpPromoteServer"
 import { McpReadTools } from "@/features/tools/McpReadTools"
 import {
   McpServerAcl,
@@ -55,7 +57,7 @@ import {
   useWorkspaceMcpServer,
   useWorkspaceMcpServerLogos,
 } from "@/shared/api/tools"
-import { useBreadcrumbLeaf } from "@/shared/hooks/BreadcrumbLeaf"
+import { BackLink } from "@/shared/components/BackLink"
 import { useSelectedWorkspace } from "@/shared/hooks/SelectedWorkspace"
 
 /**
@@ -71,7 +73,9 @@ import { useSelectedWorkspace } from "@/shared/hooks/SelectedWorkspace"
  * the organization's definition read-only: no Settings, check, shared-account
  * setup, logo or delete, which are the organization's. Its managers get the
  * workspace's own settings on it instead (`McpWorkspaceServerSettings`), and
- * keep the access rules, which belong to the workspace.
+ * keep the access rules, which belong to the workspace. An organization owner
+ * or admin may make a workspace's own server the organization's, at the foot
+ * of the page (`McpPromoteServer`).
  *
  * The server is read from `workspaceId` when a link names one (a trace names
  * the workspace its call ran in), else from the selected workspace.
@@ -103,6 +107,7 @@ export function McpServerDetailPage({
       )
     : selected
   const canManage = canManageWorkspace(context.data, membership?.role)
+  const managesOrganization = useIsOrganizationManager()
   const query = useWorkspaceMcpServer(workspaceId, serverId)
   const update = useUpdateMcpServer()
   const remove = useDeleteWorkspaceMcpServer()
@@ -133,16 +138,9 @@ export function McpServerDetailPage({
     onLeave,
     openWindow,
   })
-  useBreadcrumbLeaf(query.data?.name ?? "")
   const logo = useWorkspaceMcpServerLogos(workspaceId).get(serverId)
 
-  const back = (
-    <nav aria-label="Breadcrumb" className="text-caption">
-      <Link to="/tools/mcp-servers" className="text-link hover:text-link-hover">
-        ← MCP servers
-      </Link>
-    </nav>
-  )
+  const back = <BackLink to="/mcp-servers" label="MCP servers" />
 
   const read = query.data
   // The server is read only once there is a workspace to read it from, so the
@@ -189,6 +187,7 @@ export function McpServerDetailPage({
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
+      {back}
       <McpConnectionNoticeBanner onAddClient={addClient} />
       <PageIntro
         title={server.name}
@@ -360,6 +359,9 @@ export function McpServerDetailPage({
                 canEditDefinition ? () => openSettings() : undefined
               }
             />
+            {managesOrganization && canEditDefinition ? (
+              <McpPromoteServer workspaceId={workspaceId} server={server} />
+            ) : null}
           </>
         ) : null}
       </div>
@@ -394,7 +396,7 @@ export function McpServerDetailPage({
           remove.mutate(ids, {
             onSuccess: () => {
               setDeleting(false)
-              void navigate({ to: "/tools/mcp-servers" })
+              void navigate({ to: "/mcp-servers" })
             },
           })
         }

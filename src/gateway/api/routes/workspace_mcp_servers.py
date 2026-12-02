@@ -36,6 +36,9 @@ from gateway.schemas.tools import (
     WorkspaceMcpServerLogosPublic,
 )
 from gateway.services.tenancy.workspace_mcp_server_service import (
+    McpServerFoldCandidates,
+    McpServerFoldLookup,
+    McpServerPromote,
     WorkspaceMcpServerAccess,
     WorkspaceMcpServerAccessCheck,
     WorkspaceMcpServerCheckRequest,
@@ -126,9 +129,12 @@ async def update_workspace_mcp_server(
 
     Only the fields sent are applied. Omit `authorization_token` to leave the
     stored token alone, send an empty string to clear it, or send a value to
-    rotate it. A change to the URL, the token or the allow-list checks the
-    server again, as creating it does. `everyone_tools` is what every key of
-    the workspace may call; the server's grants override it per key or user.
+    rotate it. A new `url`, even a new path on the same host, must send
+    `authorization_token` too while a token is stored, or switch the server to
+    `per_user`, which clears it: otherwise it is a 400.
+    A change to the URL, the token or the allow-list checks the server again,
+    as creating it does. `everyone_tools` is what every key of the workspace
+    may call; the server's grants override it per key or user.
     """
     return await service.update_server(
         user=current_identity,
@@ -385,7 +391,7 @@ async def end_workspace_mcp_server_shared_account(
     responses={
         status.HTTP_400_BAD_REQUEST: {
             "description": (
-                "The URL failed the SSRF or TLS check, or is on another origin than the stored server "
+                "The URL failed the SSRF or TLS check, or is not the URL of the stored server "
                 "whose credential was asked for; nothing was sent to it."
             )
         },
@@ -405,11 +411,27 @@ async def check_workspace_mcp_server_connection(
     What a form's Test button calls before it saves. Answers with what a stored
     server's `health` would say, and records nothing. Pass `server_id` and omit
     `authorization_token` to test with that server's stored credential, which is
-    only sent to a URL on that server's own origin (scheme, host and port): any
-    other is a 400. The URL is checked for SSRF safety first, with the same 400
+    only sent to that server's own URL: any other, a new path on the same host
+    included, is a 400. The URL is checked for SSRF safety first, with the same 400
     a create gets.
     """
     return await service.check_connection(user=current_identity, workspace_id=workspace_id, request=body)
+
+
+@router.post("/{server_id}/promote")
+async def promote_workspace_mcp_server(
+    service: WorkspaceMcpServerServiceDep,
+    current_identity: CurrentIdentity,
+    workspace_id: uuid.UUID,
+    server_id: uuid.UUID,
+    body: McpServerPromote,
+) -> WorkspaceMcpServerPublic:
+    """Make this workspace's server its organization's, for every workspace. Organization owners and admins only.
+
+    It keeps its id, its settings and every sign-in to it, and its grants stay this workspace's. Other workspaces'
+    servers at the same URL named in `fold_server_ids` are folded into it.
+    """
+    return await service.promote(user=current_identity, workspace_id=workspace_id, server_id=server_id, request=body)
 
 
 _OVERRIDE_NOT_FOUND: dict[int | str, dict[str, Any]] = {
@@ -610,6 +632,27 @@ async def check_organization_mcp_server_connection(
 ) -> WorkspaceMcpServerHealth:
     """Check connection details without storing anything. Organization owners and admins only."""
     return await service.check_connection(user=current_identity, workspace_id=None, request=body)
+
+
+@organization_router.post("/same-url")
+async def list_organization_mcp_server_copies(
+    service: WorkspaceMcpServerServiceDep, current_identity: CurrentIdentity, body: McpServerFoldLookup
+) -> McpServerFoldCandidates:
+    """The workspaces' own servers at a URL, which a new organization server can take the place of.
+
+    Organization owners and admins only. A lookup that changes nothing, sent as a body so the URL, which can carry
+    credentials, stays out of the request line. For each one: how many people signed in to it keep their sign-in,
+    how many must sign in again, how many keep working through the sign-in they already hold on the organization's
+    server, and whether a token or shared account of its own would be replaced. Fold them by naming them in
+    `fold_server_ids` when adding the server, or when promoting one.
+    """
+    return await service.fold_candidates(
+        user=current_identity,
+        url=body.url,
+        credential_mode=body.credential_mode,
+        with_token=body.with_token,
+        server_id=body.server_id,
+    )
 
 
 @organization_router.get("/{server_id}")
