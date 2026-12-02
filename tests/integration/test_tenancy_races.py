@@ -29,6 +29,7 @@ from gateway.adapters.api_key_format_adapter import DefaultApiKeyFormatAdapter
 from gateway.adapters.identity_provider_adapter import DeploymentIdentityProviderAdapter
 from gateway.adapters.signup_invite_adapter import NullSignupInviteAdapter
 from gateway.api.deps import get_api_key_service, get_user_access
+from gateway.api.deps.saved_views import get_saved_view_account_listener
 from gateway.api.deps.usage_and_telemetry import get_usage_service
 from gateway.api.routes.scoped_budgets import create_scoped_budget
 from gateway.auth.models import hash_key
@@ -123,6 +124,7 @@ from gateway.services.tenancy.workspace_activation_service import (
     WorkspaceActivationService,
 )
 from gateway.services.traces import TraceService
+from gateway.services.usage_and_telemetry import HeavyUsageReads
 
 from .tenancy_helpers import (
     NO_BLOCKED_ADDRESSES,
@@ -2219,12 +2221,13 @@ def _account_deletion_on(db: AsyncSession, user_access_type: type[UserAccess] = 
         organizations=AccountRelease(OrganizationRepositories.on(uow)),
         users=user_access_type(OrganizationRepositories.on(uow)),
         keys=get_api_key_service(uow),
-        usage=get_usage_service(uow),
+        usage=get_usage_service(uow, HeavyUsageReads(GatewayConfig().usage_read_concurrency)),
         files=None,
         traces=AsyncMock(spec=TraceService),
         trace_writer=None,
         telemetry=AsyncMock(spec=TelemetryStoragePort),
         secrets=(),
+        private_records=(get_saved_view_account_listener(uow),),
     )
 
 
