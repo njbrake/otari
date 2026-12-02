@@ -476,7 +476,7 @@ export function TeamHome({
   // requests, and anything else its sessions.
   const canOpenRows =
     cut.value === "workspaces" ||
-    (cut.to === "/sessions" ? hasSessions : hasRequests)
+    (cut.to === "/traces" ? hasSessions : hasRequests)
 
   /**
    * Sessions lists one workspace, so a row opens in the workspace its
@@ -524,8 +524,8 @@ export function TeamHome({
 
   const open = async (
     row: SpendRow,
-    to: "/sessions" | "/requests" = cut.to === "/sessions"
-      ? "/sessions"
+    to: "/traces" | "/requests" = cut.to === "/traces"
+      ? "/traces"
       : "/requests",
   ) => {
     if (cut.value === "workspaces") {
@@ -578,7 +578,7 @@ export function TeamHome({
         run: () => void open(row),
       })
     } else if (rowFilter(cut.value, row) && canOpenRows) {
-      const isSessions = cut.to === "/sessions"
+      const isSessions = cut.to === "/traces"
       actions.push({
         id: "open",
         label:
@@ -887,7 +887,7 @@ export function TeamHome({
   return (
     <div className="flex flex-col gap-6">
       <PageIntro
-        title="Home"
+        title="Activity"
         action={
           <div className="flex flex-wrap items-center justify-end gap-2">
             <RefreshButton
@@ -1143,7 +1143,7 @@ export function TeamHome({
           graphic={
             hasSessions ? (
               <Link
-                to="/sessions"
+                to="/traces"
                 search={{
                   ...sessionsSearchFor(window),
                   ...workspaceSearch(workspaceId),

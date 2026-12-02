@@ -11,7 +11,7 @@ import type { DashboardSearch } from "@/shared/helpers/search"
  * carried, so it does not sit in the address doing nothing.
  */
 export interface RetiredPageTarget {
-  to: "/" | "/requests" | "/sessions"
+  to: "/" | "/requests" | "/traces"
   search: DashboardSearch
 }
 
@@ -110,7 +110,7 @@ export function retiredUsageTarget(search: DashboardSearch): RetiredPageTarget {
   const by = first(search.by)
   if (by === "session") {
     return {
-      to: "/sessions",
+      to: "/traces",
       search: { ...logWindow(search), ...pick(search, SESSION_FILTERS) },
     }
   }

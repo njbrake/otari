@@ -46,14 +46,14 @@ describe("rail location memory", () => {
     })
   })
 
-  it.each(["/people", "/rules"])("returns to %s", (path) => {
+  it.each(["/people", "/guardrails"])("returns to %s", (path) => {
     rememberLocation(path, showsEverything)
 
     expect(lastLocation("workspace", showsEverything)).toEqual({ to: path })
   })
 
-  it("remembers Routing under the workspace rail", () => {
-    // Routing is a page of its own to come back to.
+  it("remembers a destination with no row under the workspace rail", () => {
+    // A page of its own to come back to, as every rail row is.
     rememberLocation("/routing", showsEverything)
 
     expect(lastLocation("workspace", showsEverything)).toEqual({
@@ -93,9 +93,9 @@ describe("rail location memory", () => {
 
   it("ignores a destination with no row whose own surface is gated off", () => {
     rememberLocation("/routing", showsEverything)
-    // The workspace's guardrails open from Rules and are served by the tools
-    // surface, so that surface is the one consulted, not the row's.
-    rememberLocation("/tools/guardrails", withoutSurface("tools"))
+    // The roster opens from People and is served by the workspaces surface,
+    // so that surface is the one consulted, not the row's.
+    rememberLocation("/members", withoutSurface("workspaces"))
 
     expect(lastLocation("workspace", showsEverything)).toEqual({
       to: "/routing",

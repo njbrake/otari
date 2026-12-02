@@ -80,6 +80,10 @@ class McpServerNameTakenError(TenancyConflictError):
         super().__init__(f"An MCP server named '{name}' is already available to this organization's workspaces")
 
 
+class McpServerFoldError(TenancyValidationError):
+    """A fold that cannot be: only an organization's server takes the place of workspaces' copies."""
+
+
 class McpServerIsOrganizationsError(TenancyConflictError):
     """A workspace route was asked to change its organization's server, which the organization defines."""
 
@@ -287,12 +291,27 @@ class McpSignInLinkNeedsSessionError(TenancyForbiddenError):
 
 
 class WorkspaceMcpServerCheckOriginError(TenancyValidationError):
-    """A connection check asked to send a stored server's credential to another origin than that server's."""
+    """A connection check asked to send a stored server's credential to another URL than that server's own."""
 
     def __init__(self) -> None:
         super().__init__(
-            "A stored server's credential is only sent to that server's own address. "
+            "A stored server's credential is only sent to that server's own URL. "
             "To test another address, enter a token for it."
+        )
+
+
+class WorkspaceMcpServerTokenRequiredError(TenancyValidationError):
+    """An edit gave a server a new URL and would have kept the token stored for the old one.
+
+    The token is write-only, so a manager who was never shown it could otherwise have it sent to an
+    address they chose. A new path on the same host counts, since a shared host routes paths to
+    different tenants.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The stored token was entered for the server's old URL, so it is not sent to a new one. "
+            "Enter the token for the new URL, or remove the stored one."
         )
 
 
@@ -767,6 +786,7 @@ __all__ = [
     "McpSignInRequiredError",
     "McpServerNameTakenError",
     "McpServerIsOrganizationsError",
+    "McpServerFoldError",
     "DirectFetchDomainRefusedError",
     "DirectFetchFailedError",
     "DirectFetchNotEnabledError",
@@ -799,6 +819,7 @@ __all__ = [
     "WorkspaceMcpServerAlreadyExistsError",
     "WorkspaceMcpServerLimitReachedError",
     "WorkspaceMcpServerNotFoundError",
+    "WorkspaceMcpServerTokenRequiredError",
     "WorkspaceMcpServerUnsafeUrlError",
     "WorkspaceWebSearchDomainsExcludedError",
 ]

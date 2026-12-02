@@ -165,6 +165,7 @@ POST /api/v1/hosted-providers/{provider}/models     # dashboard-only
 POST /api/v1/hosted-providers/{provider}/models/refresh                  # dashboard-only
 POST /api/v1/hosted-providers/{provider}/models/switch                   # dashboard-only
 POST /api/v1/hosted-providers/{provider}/models/reset-prices             # dashboard-only
+POST /api/v1/hosted-providers/{provider}/models/remove-delisted          # dashboard-only
 PATCH /api/v1/hosted-providers/{provider}/vendors                        # dashboard-only
 GET /api/v1/hosted-providers/{provider}/available-models                 # dashboard-only
 PATCH /api/v1/hosted-providers/{provider}/models/{model_id}              # dashboard-only
@@ -673,6 +674,8 @@ DELETE /api/v1/organizations/me/mcp-servers/{server_id}/connections/{user_id} # 
 GET /api/v1/organizations/me/mcp-servers/{server_id}/workspaces               # operator surface
 PUT /api/v1/organizations/me/mcp-servers/{server_id}/workspaces/{workspace_id}  # operator surface
 DELETE /api/v1/organizations/me/mcp-servers/{server_id}/workspaces/{workspace_id}  # operator surface
+POST /api/v1/organizations/me/mcp-servers/same-url                            # operator surface
+POST /api/v1/workspaces/{workspace_id}/mcp-servers/{server_id}/promote        # operator surface
 GET /api/v1/workspaces/{workspace_id}/mcp-server-requests                     # dashboard surface: members ask admins for a catalog server
 POST /api/v1/workspaces/{workspace_id}/mcp-server-requests                    # dashboard surface: members ask admins for a catalog server
 GET /api/v1/workspaces/{workspace_id}/mcp-server-requests/mine                # dashboard surface: members ask admins for a catalog server

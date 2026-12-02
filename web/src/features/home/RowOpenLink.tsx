@@ -21,7 +21,7 @@ export function RowOpenLink({
   onOpen,
   isCompact = false,
 }: {
-  to: "/sessions" | "/requests" | "/"
+  to: "/traces" | "/requests" | "/"
   search: Record<string, string | string[]>
   label: string
   /** The row's name, so the link is told apart from its neighbors. */

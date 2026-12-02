@@ -78,7 +78,7 @@ export function PersonBreakdown({
   const workspace = useTheirWorkspace(person)
   const hasSurface = useSurfaces()
   const shown = personCutOf(cut)
-  const canOpen = hasSurface(shown.to === "/sessions" ? "traces" : "usage")
+  const canOpen = hasSurface(shown.to === "/traces" ? "traces" : "usage")
   // The rows of a cut or window still loading would be the last one's.
   const isLoading = spend.isLoading || spend.isStale
   const rows = isLoading
@@ -179,7 +179,7 @@ export function PersonBreakdown({
                 <RowOpenLink
                   to={shown.to}
                   search={searchFor(row)}
-                  label={shown.to === "/sessions" ? "Sessions" : "Requests"}
+                  label={shown.to === "/traces" ? "Sessions" : "Requests"}
                   subject={row.name}
                   onOpen={() => open(row)}
                 />

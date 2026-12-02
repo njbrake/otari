@@ -40,6 +40,30 @@ test.describe("dashboard addresses", () => {
     await expect(pageHeading(page, "Routing")).toBeVisible()
   })
 
+  test("the retired Sessions and Tools MCP servers paths land on the pages that replaced them", async ({
+    page,
+  }) => {
+    await login(page)
+    await page.goto("/sessions?range=7d")
+    await expect(page).toHaveURL(/:\d+\/traces\?range=7d$/)
+    await expect(pageHeading(page, "Traces")).toBeVisible()
+
+    await page.goto("/tools/mcp-servers")
+    await expect(page).toHaveURL(/:\d+\/mcp-servers$/)
+    await expect(pageHeading(page, "MCP servers")).toBeVisible()
+  })
+
+  test("the retired Rules and workspace guardrails paths land on Guardrails", async ({
+    page,
+  }) => {
+    await login(page)
+    for (const old of ["/rules?type=data", "/tools/guardrails"]) {
+      await page.goto(old)
+      await expect(page).toHaveURL(/:\d+\/guardrails$/)
+      await expect(pageHeading(page, "Guardrails")).toBeVisible()
+    }
+  })
+
   test("an API path a browser opens stays the API's answer", async ({
     page,
   }) => {

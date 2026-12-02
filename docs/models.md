@@ -237,6 +237,14 @@ uses:
 - `architecture`: `input_modalities` and `output_modalities`, such as
   `["text", "image"]`. models.dev gives an embedding model text output, as it
   does a chat model, so `architecture` alone does not tell them apart.
+- `reasoning`: how a reasoning model's reasoning can be set, from the entry of
+  the provider a request reaches. `supported_efforts` lists the
+  `reasoning_effort` values that provider takes, `none` among them where
+  reasoning can be switched off. `default_effort` and `default_enabled` say
+  what it does when a request names no effort, and appear only where models.dev
+  records a default. The whole object is left out for a model models.dev
+  records no reasoning controls for, including a reasoning model that cannot be
+  tuned.
 
 An SGLang server also says how it was started, and that overrides models.dev:
 without a tool-call parser it offers no `tools`, a reasoning parser adds
@@ -244,7 +252,7 @@ without a tool-call parser it offers no `tools`, a reasoning parser adds
 not say, so its models keep models.dev's flags, except that a listing entry
 with a `reasoning` object (the efforts it accepts) adds `reasoning`.
 
-All three are unset for a model neither models.dev nor its server describes,
+`name`, `supported_parameters` and `architecture` are unset for a model neither models.dev nor its server describes,
 which means unknown rather than unsupported. An alias reports its target's capabilities but
 no `name`.
 
@@ -757,6 +765,8 @@ Selection uses these signals:
   last for that workspace, API and credential for an hour, then 3 and 12 hours while it
   still fails each time that lapses; a success clears it. Each stays available as a last
   resort. Client cancellation and other gateway refusals do not count as outages.
+  An offering left out of the best five while it cools down says so in the request's
+  routing plan (`cooling`), rather than reading as outranked.
 - **Estimated cost:** known prices come before unknown prices. The estimate
   includes input and output tokens, applicable long-context tiers, and cache-write
   pricing where requested. It uses the caller's organization prices, then the

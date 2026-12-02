@@ -9,7 +9,6 @@ import {
   nav,
   openAccountMenu,
   openDeployment,
-  openRouting,
   pageHeading,
   pressRowAction,
   rowMenuItem,
@@ -434,7 +433,8 @@ test.describe("budgets", () => {
 test.describe("fallback routing", () => {
   test("grows and shrinks a policy's failure chain", async ({ page }) => {
     await login(page)
-    await openRouting(page)
+    await nav(page).getByRole("link", { name: "Routing", exact: true }).click()
+    await expect(pageHeading(page, "Routing")).toBeVisible()
 
     // `.first()` is the heading's action. An empty routing list also offers
     // the same words from its empty state, and a press has to name which.
@@ -477,7 +477,10 @@ test.describe("fallback routing", () => {
     )
     await page.getByRole("button", { name: "Save fallback chain" }).click()
     await expect(page.getByText("Unsaved changes")).toHaveCount(0)
-    await page.getByRole("link", { name: "← Routing" }).click()
+    await page
+      .getByRole("main")
+      .getByRole("link", { name: "Routing", exact: true })
+      .click()
     const triedAfter = row(page, "Routing policies", POLICY)
       .getByRole("list", { name: "Tried in order" })
       .getByRole("listitem")
