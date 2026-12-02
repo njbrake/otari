@@ -101,6 +101,13 @@ class AccountDeletionLastOwnerError(TenancyConflictError):
         )
 
 
+class AccountDeletionMembershipsChangedError(TenancyConflictError):
+    """The account gained an organization membership during deletion."""
+
+    def __init__(self) -> None:
+        super().__init__("Your organization memberships changed during account deletion. Try again.")
+
+
 class NotAnOrganizationMemberError(TenancyValidationError):
     def __init__(self, user_id: object):
         super().__init__(f"User {user_id} is not an active member of this organization")
@@ -597,6 +604,7 @@ class UserMergeIntoItselfError(TenancyValidationError):
 
 __all__ = [
     "AccountDeletionLastOwnerError",
+    "AccountDeletionMembershipsChangedError",
     "AddressAlreadyInvitedError",
     "DefaultOrganizationDeletionError",
     "DirectMemberAddUnavailableError",
