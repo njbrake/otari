@@ -845,13 +845,22 @@ def test_an_end_user_or_a_record_no_account_owns_cannot_be_the_target(
         db_session_factory,
         User(user_id="plain-record", alias="Plain"),
         User(user_id="end-target", parent_user_id=LEGACY, external_id="customer-target"),
+        # Only its owner's service key puts an end user in the organization that can name it.
+        APIKey(
+            id=str(uuid.uuid4()),
+            workspace_id=world.workspace_id,
+            key_hash="hash-legacy-service",
+            key_prefix="gw-legacysv",
+            user_id=LEGACY,
+            is_service_key=True,
+        ),
     )
 
     for target in ("plain-record", "end-target"):
         response = _merge(client, master_key_header, target=target, source=LEGACY, preview=True)
         assert response.status_code == status.HTTP_409_CONFLICT, (target, response.text)
         assert "sign-in account" in response.json()["detail"]
-    assert _owners(db_session_factory, APIKey).count(LEGACY) == 2
+    assert _owners(db_session_factory, APIKey).count(LEGACY) == 3
 
 
 def test_a_resumed_merge_sweeps_rows_written_moments_ago(

@@ -4624,7 +4624,12 @@ async def test_failover_admission_releases_the_connection_before_the_attempt(
     ctx.estimate_inputs = EstimateInputs(
         prompt_chars=10, max_output_tokens=None, default_output_tokens=100, cache_write_ttl=None
     )
-    attempt = cast(Any, SimpleNamespace(instance="openai", model="gpt-4", deployment_paid=False))
+    attempt = cast(
+        Any,
+        SimpleNamespace(
+            instance="openai", model="gpt-4", deployment_paid=False, provider=SimpleNamespace(value="openai")
+        ),
+    )
 
     if move == "move":
         await pipeline.move_reservation_for_attempt(ctx, attempt)
@@ -4651,7 +4656,12 @@ async def test_a_database_failure_growing_a_fallbacks_hold_stops_the_chain(monke
     ctx.estimate_inputs = EstimateInputs(
         prompt_chars=10, max_output_tokens=None, default_output_tokens=100, cache_write_ttl=None
     )
-    attempt = cast(Any, SimpleNamespace(instance="openai", model="gpt-4", deployment_paid=False))
+    attempt = cast(
+        Any,
+        SimpleNamespace(
+            instance="openai", model="gpt-4", deployment_paid=False, provider=SimpleNamespace(value="openai")
+        ),
+    )
 
     with pytest.raises(HTTPException) as exc_info:
         await pipeline.top_up_reservation_for_attempt(ctx, attempt)
@@ -5032,7 +5042,8 @@ def _plan_context(
     reservation: ReservationHandle | None = None,
     estimate_inputs: EstimateInputs | None = _SIZE,
 ) -> RequestContext:
-    ctx = _ctx(GatewayConfig(stream_missing_usage_policy="estimate"), db=object(), log_writer=object())
+    # A mock, not a bare object: admitting a fallback hands its connection back before the provider call.
+    ctx = _ctx(GatewayConfig(stream_missing_usage_policy="estimate"), db=AsyncMock(), log_writer=object())
     ctx.plan = plan
     ctx.reservation = reservation if reservation is not None else _reservation()
     ctx.estimate_inputs = estimate_inputs
