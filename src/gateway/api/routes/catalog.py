@@ -50,8 +50,10 @@ from gateway.api.deps import (
 )
 from gateway.api.key_scopes import key_scope
 from gateway.api.routes._disconnect import CancelOnDisconnectRoute
+from gateway.api.routes._helpers import private_inference_allowed
 from gateway.core.config import HOSTED_OFFERING_INSTANCE, GatewayConfig
 from gateway.core.metered_pricing import effective_rates
+from gateway.core.private_inference import PrivateInference, is_private_provider, private_route
 from gateway.models.api_keys import APIKey
 from gateway.models.pricing import PriceSource, PricingSnapshot
 from gateway.models.tenancy import User as TenancyUser
@@ -106,6 +108,7 @@ from gateway.services.pricing_service import (
 )
 from gateway.services.providers import HostedProviderService
 from gateway.services.selector_index_service import (
+    offering_implementation,
     offering_seed,
     real_offerings,
     rebuild_selector_index,
@@ -256,6 +259,14 @@ class CatalogOffering(BaseModel):
         description=(
             "Where a `hosted` offering's provider keeps request data, one entry per place it may serve from, "
             "distinct and sorted; empty where it declares none and for every other offering."
+        ),
+    )
+    private_inference: PrivateInference | None = Field(
+        default=None,
+        description=(
+            "Set where the provider serves the model inside attested enclaves: the client calls the `relay` with the "
+            "request encrypted for the enclave, Otari cannot read it, and a plain request never reaches it. Whether "
+            "a workspace may use it is its organization's private inference setting."
         ),
     )
     context_window: int | None = None
@@ -444,6 +455,7 @@ async def _group(
     session_identity: TenancyUser | None,
     hosted_providers: HostedProviderService,
     org_provider_keys: OrgProviderKeyService,
+    organizations: OrganizationService,
     workspace_id: uuid.UUID | None = None,
 ) -> _Grouped:
     """The merged catalog's offerings grouped into models, each priced at the viewer's rate.
@@ -471,10 +483,17 @@ async def _group(
     )
     hosted_locations = await viewer_data_locations(hosted_providers, organization_id, narrowing_workspace)
     slug_providers = await org_provider_keys.slug_providers(organization_id) if organization_id is not None else {}
+    private_allowed = await private_inference_allowed(db, organizations, caller, session_identity, workspace_id)
     seeds: list[OfferingSeed] = []
     offerings: dict[str, _Offering] = {}
     for obj in real:
         seed, metadata, instance, model_id, provider_type = offering_seed(config, catalog, obj, slug_providers)
+        implementation = offering_implementation(instance, provider_type)
+        route = private_route(implementation, instance)
+        if is_private_provider(implementation) and (route is None or not private_allowed):
+            # Its relay serves another instance, or the caller's workspace may not use private inference:
+            # no request of theirs reaches it.
+            continue
         credential = _get_credential(
             config,
             instance,
@@ -495,6 +514,7 @@ async def _group(
                 discovered=obj.id in merged.discovered_keys,
                 zero_data_retention=declared,
                 data_locations=hosted_locations.of(instance, credential.value),
+                private_inference=None if route is None else PrivateInference.of(implementation, route, model_id),
                 # From the merged catalog, so the flat listing reports the same limits.
                 context_window=obj.context_window,
                 max_output_tokens=obj.max_output_tokens,
@@ -709,6 +729,7 @@ async def list_catalog(
     model_provider: RequestSessionModelProviderPortDep,
     hosted_providers: HostedProviderServiceDep,
     org_provider_keys: OrgProviderKeyServiceDep,
+    organizations: OrganizationServiceDep,
     query: Annotated[CatalogQuery, Query()],
 ) -> CatalogResponse:
     """The models this caller may use, one entry each however many providers serve it.
@@ -729,6 +750,7 @@ async def list_catalog(
         session_identity=session_identity,
         hosted_providers=hosted_providers,
         org_provider_keys=org_provider_keys,
+        organizations=organizations,
         workspace_id=query.workspace_id,
     )
     models = [
@@ -791,6 +813,7 @@ async def get_catalog_model(
         session_identity=session_identity,
         hosted_providers=hosted_providers,
         org_provider_keys=org_provider_keys,
+        organizations=organizations,
         workspace_id=workspace_id,
     )
     identity = next((identity for identity in grouped.identities.values() if identity.id == model_id), None)
@@ -875,6 +898,7 @@ async def list_catalog_providers(
     model_provider: RequestSessionModelProviderPortDep,
     hosted_providers: HostedProviderServiceDep,
     org_provider_keys: OrgProviderKeyServiceDep,
+    organizations: OrganizationServiceDep,
     workspace_id: Annotated[
         uuid.UUID | None,
         Query(description="For a signed-in caller, only the providers a request billed to this workspace may call."),
@@ -896,6 +920,7 @@ async def list_catalog_providers(
         session_identity=session_identity,
         hosted_providers=hosted_providers,
         org_provider_keys=org_provider_keys,
+        organizations=organizations,
         workspace_id=workspace_id,
     )
     summaries = sorted(
@@ -915,6 +940,7 @@ async def get_catalog_provider(
     model_provider: RequestSessionModelProviderPortDep,
     hosted_providers: HostedProviderServiceDep,
     org_provider_keys: OrgProviderKeyServiceDep,
+    organizations: OrganizationServiceDep,
     workspace_id: Annotated[
         uuid.UUID | None,
         Query(description="For a signed-in caller, only the models a request billed to this workspace may call."),
@@ -936,6 +962,7 @@ async def get_catalog_provider(
         session_identity=session_identity,
         hosted_providers=hosted_providers,
         org_provider_keys=org_provider_keys,
+        organizations=organizations,
         workspace_id=workspace_id,
     )
     found = (await _provider_summaries(grouped, hosted_providers)).get(name)

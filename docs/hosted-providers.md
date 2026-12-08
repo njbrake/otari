@@ -41,6 +41,15 @@ and it serves every workspace that has not turned it off.
 The models a key serves and its serving switches are in
 [Who is shown which models](models.md#who-is-shown-which-models).
 
+### Private inference
+
+A hosted provider named `tinfoil` of the Tinfoil implementation serves its
+models privately: a client encrypts each request for Tinfoil's attested enclave
+and sends it through Otari's relay, and a plain request never reaches it. The
+provider's page shows **Private inference**, and its models are listed as
+private offerings. This follows from the provider, not from a setting; see
+[Private inference with Tinfoil](private-inference-with-tinfoil.md).
+
 ### Zero data retention
 
 A hosted provider or an organization's provider key can be declared zero data
@@ -207,7 +216,7 @@ dashboard. It asks for the workspace's name, then offers otari.ai or a provider
 key of your own, and goes on to the first request: a command to paste (or a
 coding agent to point at the gateway), and a receipt once the request lands.
 Someone an admin adds to a workspace gets the same last steps, after a screen
-saying whose workspace it is, while the workspace has served no request. A
+saying whose workspace it is, while their workspaces have served no request. A
 window narrower than 768 pixels is asked to continue on a computer instead,
 since a terminal command has nowhere to run there.
 
@@ -215,7 +224,7 @@ For the operator the first run is remembered per browser, not per account:
 finish it or leave it and that browser does not open it again on a gateway with
 no provider. A gateway that has a provider and no first request opens it at the
 first request in any browser, until it is finished or skipped, which is per
-workspace. Choosing **I'll do this later** on the provider key screen leaves
+workspace, and never once the organization has served a request. Choosing **I'll do this later** on the provider key screen leaves
 the gateway with no provider, and Activity shows how to add one; adding one there
 opens the first request, in the same visit. Adding a provider from the first-run
 page turns `default_pricing` on when pricing is required and nothing sets it,
@@ -289,6 +298,11 @@ every mention of it and its routes (`/api/v1/platform/connect`) are gone. The
 exchange itself is specified in the
 [Platform connect protocol](platform-connect-protocol.md).
 
+A gateway that reaches the internet through a proxy sends this exchange
+through the one `HTTPS_PROXY` names (or `HTTP_PROXY` for an `http` address,
+or `ALL_PROXY`, in either case), unless `NO_PROXY` lists the host. Only an
+HTTP proxy is used; a SOCKS one is ignored with a warning in the log.
+
 ## Roster and serving
 
 A hosted provider carries a roster: the models offered on it, each with a
@@ -320,8 +334,10 @@ Adding a provider offers every model its key lists:
   priced whatever `default_pricing` says, at the price its own listing names
   where it names one; see [Connecting otari.ai](#connecting-otariai).
 - Where `default_pricing` is off, or models.dev does not price the model, it is
-  offered switched off until it is priced, by the operator or by a later
-  refresh once models.dev prices it.
+  offered switched off until it is priced: by the operator, by a later refresh
+  once models.dev prices it, or by turning `default_pricing` on, which seeds
+  and switches on every model held this way that models.dev prices. A model
+  switched off for any other reason stays off.
 
 Refreshing a provider's models:
 
@@ -774,8 +790,10 @@ through `BillingPort` (a build may also rebind `ModelProviderPort` through
   and refused with `402` (`insufficient_funds`) when it has no funds paid in.
 - When the request settles, its cost, including the cost an abandoned or failed
   request still owes, is charged to the organization.
-- No funds are held while the request runs, so concurrent requests can take an
-  organization below zero.
+- A call with an estimate (a pass-through call, a video or a batch) holds that
+  estimate while it runs, so calls started together cannot all pass on the same
+  funds. Other requests, and calls a subscription plan covers, hold nothing, so
+  concurrent ones can still take an organization below zero.
 
 In the open-source build the billing adapter does nothing: a hosted-provider
 request is served and recorded as deployment-paid on its usage row, and no
@@ -787,16 +805,56 @@ deployment's account, whose calls are gated and charged the same way (see
 
 A deployment-paid credential's provider account is shared by every
 organization the deployment serves, so a request on one cannot name state
-stored on that account. A provider `container` id, `previous_response_id`,
-`conversation` and an `item_reference` input item are refused with `400`, and a
-routing plan passes over the candidate to the next one. Send the previous turns
-in `input` instead, or use a model on the organization's own key.
+stored on that account. A provider `container` id (Anthropic's top-level field,
+an OpenAI `code_interpreter` tool's `container`, or a `shell` tool's
+`container_reference` environment), a `shell` tool `container_auto`
+environment that mounts state by id (a `file_ids` entry, or a `skill_reference`
+skill's `skill_id`), as well as `previous_response_id`, `conversation` and an
+`item_reference` input item, is refused with `400`, and a routing plan passes
+over the candidate to the next one. Send the previous turns in `input` instead,
+or use a model on the organization's own key. Attach a file as an input item, or
+list it under a `code_interpreter` tool, which copies it into the caller's own
+account. An inline skill carries its own instructions in the request and is
+served.
+
+Sending the previous turns in `input` means echoing the previous response's
+output items back, and a `shell_call` item (where the Codex dialect puts a call)
+carries the `environment` the earlier call was answered with. On a
+deployment-paid credential Otari takes that environment off each replayed
+`shell_call` before sending it, so the turn continues and the provider starts a
+fresh container for it, which is where a shared account cannot resume the
+earlier one. A `code_interpreter_call` item's `container_id` is left as it is,
+because the provider's schema requires it.
 
 This covers every provider path: Chat Completions, Messages, Responses, the
 Playground, the pass-through endpoints (embeddings, images, audio, rerank,
 moderations) and batches. Each routing or fallback candidate is checked as it
-is reached, so one the organization cannot fund is skipped. A batch is admitted
-when created and charged when its results are accounted.
+is reached, so one the organization cannot fund is skipped.
+
+A call with an estimate (a pass-through call, a video or a batch) holds that
+estimate on the organization's funds while it runs, unless a subscription plan
+covers it, in which case it holds nothing: one the remaining funds cannot cover
+is refused with `402` before the provider is called. A video job or a batch
+that holds funds keeps its hold until it is charged, when a read finds it finished or,
+for one nobody reads back, when the gateway's settlement sweep does. The sweep
+runs every minute by default (`job_settlement_sweep_interval_sec`). A hold
+lapses on its own after 26 hours for a video and 50 hours for a batch, so funds
+are not held through a long billing outage; the job is still charged after
+that. Charging has a separate deadline: a job the sweep cannot settle within
+seven days ends uncharged and is logged for an operator to reconcile. A failed
+job gives its hold back uncharged. A batch the provider cancelled or let expire
+is charged from the results the provider returns for it, or, where it returns
+none, the share of its estimate its finished lines come to. One whose provider
+reports that no line finished ends uncharged, and one whose provider says
+neither is asked about again until the seven days run out. Results read after
+a stopped batch ends are not charged again. A read whose charge fails answers
+`503` and leaves the job to be charged by a later read or the sweep.
+
+Each hold and each charge carries a name of its own, so a settlement the gateway
+tries again, after a database commit whose outcome it could not read, ends the
+hold and charges the call once. A billing adapter written for an earlier release
+takes the hold's name in `hold`, `hold_for_call` and `release_hold`, and an
+`idempotency_key` in `charge`.
 
 ## Upgrading
 

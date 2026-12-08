@@ -34,12 +34,10 @@ import { MemberFirstRun } from "@/features/home/MemberFirstRun"
 import { MonthBudget } from "@/features/home/MonthBudget"
 import {
   hasActiveKey,
-  isSpendRefusal,
-  lowerLimitNote,
   memberLimit,
-  memberLimitLabel,
-  rosterRowOf,
-  unseenLimitLines,
+  memberLimitFigure,
+  memberLimitLine,
+  memberLimitNote,
 } from "@/features/home/memberHomeModel"
 import { hasProviderSlot, ProviderSlot } from "@/features/home/ProviderSlot"
 import { RecentFailures } from "@/features/home/RecentFailures"
@@ -59,7 +57,7 @@ import { useSpendDetail } from "@/features/home/useSpendDetail"
 import { useCanCreateKey } from "@/features/organization/access"
 import { useCurrentOwner } from "@/features/organization/attribution"
 import { RouterSavingsTile } from "@/features/routerSavings/RouterSavingsTile"
-import { wholePct } from "@/features/spend/limits"
+import { perWords, wholePct } from "@/features/spend/limits"
 import { paidSplitLine } from "@/features/spend/paidSplit"
 import {
   comparedWith,
@@ -98,13 +96,14 @@ import { billedTokenTotal, cacheSums } from "@/features/usage/usageTotals"
 import { useTopModels } from "@/features/usage/useTopModels"
 import { useWorkspaceActivation } from "@/shared/api/activation"
 import { useKeys } from "@/shared/api/apiKeys"
+import { useOwnSpendCeilings } from "@/shared/api/budgets"
 import { useModels } from "@/shared/api/models"
 import {
   useOrganizationContext,
   useOrganizationMembers,
 } from "@/shared/api/organizations"
 import { useTraceCount } from "@/shared/api/traces"
-import { useRefusedUsage, useUsageSummary } from "@/shared/api/usage"
+import { useOrganizationHasRequests } from "@/shared/api/usage"
 import { useWorkspaceBudgetDefaults } from "@/shared/api/workspaces"
 import {
   deltaFraction,
@@ -202,6 +201,9 @@ export function MemberHome({
   })
   const members = useOrganizationMembers()
   const defaults = useWorkspaceBudgetDefaults(workspaceId)
+  const ownCeilings = useOwnSpendCeilings()
+  const context = useOrganizationContext()
+  const callerMemberId = context.data?.organization_member_id
   // Sessions cannot filter on a provider and the cuts after it, so their
   // rows open Requests.
   const canOpenRows = cut.to === "/traces" ? hasSessions : hasSurface("usage")
@@ -299,7 +301,7 @@ export function MemberHome({
       ? [`${formatUsd(detail.today)} today`]
       : []
   const failed = spend.totals?.error_count ?? 0
-  const hasRequests = hasSurface("usage")
+  const hasRequestsPage = hasSurface("usage")
   // A cell with no graphic still holds the row, or its figure drops off the
   // baseline of the cells beside it that have one.
   const hasGraphicRow = spend.series.length > 1 || Boolean(sessionCount)
@@ -309,116 +311,75 @@ export function MemberHome({
     !keys.isLoading && !hasActiveKey(keys.data ?? [], now) && sessionCount === 0
   // While the first-request page is offered to this member it is their first
   // run, so the band below stays away: the same reads the page opens on, a
-  // model to call and the server's offer.
+  // model to call, the server's offer and no request in their workspaces.
   const asksGuide = isFirstRun && canCreateKey
   const activation = useWorkspaceActivation(workspaceId, asksGuide, {
     poll: false,
   })
   const models = useModels(asksGuide, workspaceId)
+  const { hasRequests } = useOrganizationHasRequests(workspaceId, asksGuide)
   const isGuideOffered =
     activation.data?.experience_eligible === true &&
-    (models.data?.data.length ?? 0) > 0
-  // Until both answer, the band could flash in and out under the guide.
+    (models.data?.data.length ?? 0) > 0 &&
+    hasRequests === false
+  // Until all three answer, the band could flash in and out under the guide.
   const isGuideSettled =
-    !asksGuide || (!activation.isPending && !models.isPending)
+    !asksGuide ||
+    (!activation.isPending && !models.isPending && hasRequests !== undefined)
   const mySessions = {
     ...sessionsSearchFor(window),
     ...(me ? { user_id: me } : {}),
   }
 
-  const limitReads = [readState(members), readState(defaults)]
-  const limitRead: ReadState =
-    owner.isFailed || limitReads.includes("failed")
-      ? "failed"
-      : limitReads.includes("loading")
-        ? "loading"
-        : "ready"
+  const limitReads = [
+    readState(members),
+    readState(defaults),
+    readState(ownCeilings),
+    readState(context),
+  ]
+  const limitRead: ReadState = limitReads.includes("failed")
+    ? "failed"
+    : limitReads.includes("loading")
+      ? "loading"
+      : "ready"
+  // The caller's roster row names their membership of this workspace, which
+  // is what a ceiling on them here is keyed on. Without it a limit here could
+  // be missed, so the cell says it could not load rather than none.
+  const caller = members.data?.find(
+    (one) => one.organization_member_id === callerMemberId,
+  )
   const limit =
-    limitRead === "ready"
+    limitRead === "ready" && caller
       ? memberLimit({
-          member: rosterRowOf(members.data ?? [], me),
+          ceilings: ownCeilings.data ?? [],
+          member: caller,
           workspaceId,
           defaults: defaults.data ?? [],
           now,
         })
       : undefined
-  // The note weighs the per-person figure against its own period, not the
-  // window shown. Read from the refused requests themselves: the summary
-  // counts every 403 alike, and only a spend refusal says the limit is why.
-  // An unseen limit is only said to have refused the member over the window.
-  const periodStart = limit?.kind === "default" ? limit.periodStart : ""
-  const refusedSince = limit?.kind === "unseen" ? window.start : periodStart
-  const refused = useRefusedUsage(
-    { userIds: me ? [me] : undefined, workspaceId },
-    refusedSince,
-    100,
-    me !== undefined && refusedSince !== "",
-    limit?.kind === "unseen" ? window.end : "",
-  )
-  const spendRefusals =
-    limit?.kind === "default"
-      ? (refused.data ?? []).filter((row) => isSpendRefusal(row.error_message))
-          .length
-      : 0
-  const periodSpend = useUsageSummary(
-    {
-      workspace_id: workspaceId,
-      user_id: me ? [me] : undefined,
-      start_date: periodStart,
-    },
-    "day",
-    [],
-    me !== undefined && spendRefusals > 0,
-    "organization",
-  )
-
-  const unseen = unseenLimitLines({
-    limit,
-    // A caller with no billing id has no refused requests to read.
-    refusals:
-      me === undefined || refused.isError
-        ? []
-        : refused.data?.map((row) => row.error_message),
-    words,
-    workspace,
-  })
-  // An unseen limit reads as loading until its lines are known.
-  const shown = limit?.kind === "unseen" && !unseen ? undefined : limit
 
   const limitWords =
-    shown === undefined
-      ? limitRead === "failed"
-        ? "Could not load"
-        : "Loading"
-      : shown.kind === "own"
-        ? isMobile
-          ? `in ${workspace}, set by an owner or admin`
-          : "Set by an owner or admin"
-        : shown.kind === "default"
-          ? `${shown.per ? `${shown.per}, ` : ""}for everyone in ${workspace}`
-          : (unseen?.subline ?? "")
+    limit === undefined
+      ? limitRead === "loading"
+        ? "Loading"
+        : "Could not load"
+      : memberLimitLine(limit)
+  const limitNote = limit ? memberLimitNote(limit, workspace) : undefined
 
-  const limitNote =
-    (periodSpend.data && !periodSpend.isPlaceholderData
-      ? lowerLimitNote({
-          limit,
-          since: periodSpend.data.start_date,
-          spent: periodSpend.data.totals.cost,
-          spendRefusals,
-        })
-      : undefined) ?? unseen?.note
-
-  // A limit for each person that resets with the calendar month is the one a
-  // month's running total can be read against.
+  // The workspace's limit for each person, where it is the one that binds.
+  const everyoneLimit =
+    limit?.kind === "set" && limit.isEveryone ? limit.limit : undefined
+  // One that resets with the calendar month is the one a month's running
+  // total can be read against.
   const monthCap =
-    shown?.kind === "default" && shown.per === "a month" && shown.periodStart
-      ? shown.amount
+    everyoneLimit?.ceiling.reset_alignment === "calendar_month"
+      ? everyoneLimit.max
       : undefined
-  // Only a limit the member can read is named; an unseen one is not "none".
-  const noBudgetFact =
-    shown?.kind === "default"
-      ? `your limit is ${formatUsd(shown.amount)}${shown.per ? ` ${shown.per}` : ""}`
-      : ""
+  const limitPer = everyoneLimit ? perWords(everyoneLimit.ceiling) : ""
+  const noBudgetFact = everyoneLimit
+    ? `your limit is ${formatUsd(everyoneLimit.max)}${limitPer ? ` ${limitPer}` : ""}`
+    : ""
 
   const metric = metricFromUrl(get("chart"))
   const isIncludingNotCharged = get("charged") !== "only"
@@ -488,7 +449,7 @@ export function MemberHome({
           ? "Disable, edit or regenerate it"
           : "See its details",
         icon: FiKey,
-        run: () => void navigate({ to: "/keys" }),
+        run: () => void navigate({ to: "/keys", search: { scope: "all" } }),
       })
     }
     return actions
@@ -723,23 +684,15 @@ export function MemberHome({
           )}
         />
         <KpiCell
-          label={memberLimitLabel(limit, workspace)}
-          value={
-            shown === undefined
-              ? "—"
-              : shown.kind === "unseen"
-                ? "Not shown"
-                : formatUsd(shown.amount)
-          }
+          label="Your limit"
+          value={limit === undefined ? "—" : memberLimitFigure(limit)}
           subline={isMobile ? undefined : limitWords}
-          // A half-width cell would cut the subline short, and it is where the
-          // workspace is named now that the label is not: on a phone the
-          // words and the hint wrap together, under the figure, as far apart
-          // as the desktop cell sets them (18px between the two lines, there
-          // by the graphic row centering the hint).
+          // A half-width cell would cut the subline short, so on a phone the
+          // words and the note wrap together under the figure, as far apart
+          // as the desktop cell sets them.
           delta={
             isMobile && limitWords ? (
-              <span className="flex flex-col gap-4.5 whitespace-normal">
+              <span className="flex flex-col gap-3.5 whitespace-normal">
                 <span>{limitWords}</span>
                 {limitNote ? <span>{limitNote}</span> : null}
               </span>
@@ -749,7 +702,8 @@ export function MemberHome({
           // sentence that must be read whole.
           graphic={
             limitNote && !isMobile ? (
-              <span className="whitespace-normal text-caption">
+              // Top-aligned, so a one-line note starts where a two-line one does.
+              <span className="self-start whitespace-normal text-caption">
                 {limitNote}
               </span>
             ) : (
@@ -834,7 +788,7 @@ export function MemberHome({
                     {
                       text: `${formatNumber(failed)} failed`,
                       search: { ...mySessions, status: "error" },
-                      isShown: hasRequests,
+                      isShown: hasRequestsPage,
                     },
                     {
                       text: `${formatNumber(detail.unpriced ?? 0)} unpriced`,
@@ -843,7 +797,7 @@ export function MemberHome({
                         status: "success",
                         priced: "false",
                       },
-                      isShown: hasRequests && (detail.unpriced ?? 0) > 0,
+                      isShown: hasRequestsPage && (detail.unpriced ?? 0) > 0,
                     },
                   ]}
                   fallback={`${formatNumber(failed)} failed`}
@@ -957,7 +911,7 @@ export function MemberHome({
           </p>
         ) : null}
       </section>
-      {hasRequests && me ? (
+      {hasRequestsPage && me ? (
         <RecentFailures
           window={window}
           now={now}

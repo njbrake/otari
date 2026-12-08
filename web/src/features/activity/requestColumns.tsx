@@ -18,6 +18,7 @@ import {
 import { InputTokens } from "./InputTokens"
 import { LaneValue } from "./LaneValue"
 import { StatusMark } from "./StatusMark"
+import { TeeMarker } from "./TeeMarker"
 
 // The request log's columns that read nothing but the row. Activity and the
 // Overview's recent requests both build on them, since the preview is the same
@@ -29,6 +30,8 @@ export const apiKeyLabel = (entry: UsageEntry): string =>
   entry.api_key_id === null
     ? "—"
     : entry.api_key_name || `${entry.api_key_id.slice(0, 8)}…`
+
+export { TEE_MARKER_LABEL } from "./TeeMarker"
 
 export const TIME_COLUMN: RequestColumn = {
   id: "time",
@@ -59,7 +62,8 @@ export function modelCell(
   onTool?: (entry: UsageEntry) => void,
 ) {
   const tools = listToolUsage(entry)
-  if (!tools.length && !entry.deployment_paid) {
+  const attestation = entry.enclave_attestation
+  if (!tools.length && !entry.deployment_paid && !attestation) {
     return (
       <span className="block truncate" title={entry.model}>
         {entry.model}
@@ -83,7 +87,7 @@ export function modelCell(
     <span className="flex items-center gap-1.5">
       <span
         className={
-          entry.deployment_paid
+          entry.deployment_paid || attestation
             ? "min-w-0 truncate"
             : "max-w-full shrink-0 truncate"
         }
@@ -106,6 +110,7 @@ export function modelCell(
           <span>hosted</span>
         </span>
       ) : null}
+      {attestation ? <TeeMarker /> : null}
       {!tools.length ? null : onTool ? (
         <Button
           size="sm"

@@ -10,11 +10,14 @@ import {
 } from "react-icons/fi"
 import type { ApiKey, UsageSummary } from "@/client"
 import { RefreshButton } from "@/design-system/actions/RefreshButton"
-import { RowMenu, type RowMenuAction } from "@/design-system/actions/RowMenu"
+import {
+  RowMenu,
+  type RowMenuAction,
+  RowMenuPlaceholder,
+} from "@/design-system/actions/RowMenu"
 import { DataTable, type DataTableColumn } from "@/design-system/data/DataTable"
 import { EmptyMessage } from "@/design-system/feedback/EmptyMessage"
 import { ErrorBanner } from "@/design-system/feedback/ErrorBanner"
-import { PageLoading } from "@/design-system/feedback/PageLoading"
 import { useIsMobile } from "@/design-system/hooks/useIsMobile"
 import { InlineList } from "@/design-system/layout/InlineList"
 import { PageIntro } from "@/design-system/layout/PageIntro"
@@ -56,7 +59,7 @@ import { useHomeAccount } from "@/features/home/overlayHomeAccount"
 import { hasProviderSlot, ProviderSlot } from "@/features/home/ProviderSlot"
 import { RecentFailures } from "@/features/home/RecentFailures"
 import { RowOpenLink } from "@/features/home/RowOpenLink"
-import { ShareCell } from "@/features/home/ShareCell"
+import { ShareCell, SharePlaceholder } from "@/features/home/ShareCell"
 import { ShareDialog } from "@/features/home/ShareDialog"
 import { shareCardOf } from "@/features/home/shareCard"
 import { TeamAttentionBand } from "@/features/home/TeamAttentionBand"
@@ -117,7 +120,10 @@ import {
   sortRows,
   sortToUrl,
 } from "@/features/usage/breakdownSort"
-import { TopModelCell } from "@/features/usage/TopModelCell"
+import {
+  TopModelCell,
+  TopModelPlaceholder,
+} from "@/features/usage/TopModelCell"
 import { billedTokenTotal, cacheSums } from "@/features/usage/usageTotals"
 import { useTopModels } from "@/features/usage/useTopModels"
 import { useKeys } from "@/shared/api/apiKeys"
@@ -303,6 +309,11 @@ function LimitCell({
   )
 }
 
+// The Team budget cell always draws a graphic row, so every other cell holds
+// one too: a cell without it stops sharing the strip's rows and its figure sits
+// lower than its neighbors' until a sparkline arrives.
+const GRAPHIC_SLOT = <span aria-hidden />
+
 /**
  * Home for the people who run the organization: what the window cost against
  * the limit, and where it went, with the limit each person, key and workspace
@@ -318,6 +329,7 @@ function LimitCell({
  * - Recent failures: the window's latest failed requests, each one press from
  *   its detail in Requests.
  */
+
 export function TeamHome({
   notice,
 }: {
@@ -454,6 +466,19 @@ export function TeamHome({
   const visible = isShowingAll ? rows : rows.slice(0, TOP_ROWS)
   const hidden = rows.length - visible.length
   const hasTopModel = TOP_MODEL_CUTS.has(cut.value)
+  // People and keys are listed whether or not they spent, so once the roster
+  // or the key list is in, the rows they make are known before the spend is.
+  const knownRows =
+    (cut.value === "people" && spend.reads.roster === "ready") ||
+    (cut.value === "keys" && keys.data !== undefined)
+      ? rows.length
+      : undefined
+  const loadingRows =
+    knownRows === undefined
+      ? TOP_ROWS
+      : isShowingAll
+        ? knownRows
+        : Math.min(knownRows, TOP_ROWS)
   const topModels = useTopModels({
     rows: hasTopModel ? visible : [],
     cut:
@@ -622,7 +647,8 @@ export function TeamHome({
         run: () => {
           const home = row.workspaceIds?.[0]
           if (home) select(home)
-          void navigate({ to: "/keys" })
+          // Not the caller's own list, which the page opens on.
+          void navigate({ to: "/keys", search: { scope: "all" } })
         },
       })
     }
@@ -654,7 +680,8 @@ export function TeamHome({
   const columns: DataTableColumn<SpendRow>[] = [
     {
       id: "name",
-      header: cut.noun,
+      // Unnamed until the roster says which cut this is.
+      header: shownCut === undefined ? "" : cut.noun,
       isRowHeader: true,
       cell: (row) => (
         <span
@@ -735,6 +762,7 @@ export function TeamHome({
           {
             id: "model",
             header: "Top model",
+            placeholder: <TopModelPlaceholder isInline={isMobile} />,
             cell: (row) => (
               <TopModelCell
                 state={topModels.get(row.id)}
@@ -751,6 +779,7 @@ export function TeamHome({
           {
             id: "share",
             header: "Share",
+            placeholder: <SharePlaceholder />,
             cell: (row) => (
               <ShareCell
                 share={
@@ -787,6 +816,7 @@ export function TeamHome({
       id: "actions",
       header: <span className="sr-only">Actions</span>,
       align: "end",
+      placeholder: <RowMenuPlaceholder />,
       cell: (row) => (
         <span className="inline-flex items-center justify-end gap-3">
           {isMobile ? openLink(row) : null}
@@ -1011,7 +1041,9 @@ export function TeamHome({
                 ariaLabel={`Spend per ${window.bucket} over the window`}
                 height={40}
               />
-            ) : undefined
+            ) : (
+              GRAPHIC_SLOT
+            )
           }
         />
         <KpiCell
@@ -1100,6 +1132,7 @@ export function TeamHome({
                 unreadLine
               )
             }
+            graphic={GRAPHIC_SLOT}
           />
         )}
         <KpiCell
@@ -1127,7 +1160,9 @@ export function TeamHome({
                 ariaLabel={`Billed tokens per ${window.bucket} over the window`}
                 height={40}
               />
-            ) : undefined
+            ) : (
+              GRAPHIC_SLOT
+            )
           }
         />
         <KpiCell
@@ -1152,7 +1187,9 @@ export function TeamHome({
               >
                 See the sessions
               </Link>
-            ) : undefined
+            ) : (
+              GRAPHIC_SLOT
+            )
           }
         />
       </KpiStrip>
@@ -1236,30 +1273,28 @@ export function TeamHome({
         ) : (
           <div ref={measureTable}>
             <TableScrollFrame className="otari-breakdown otari-spend-table flex flex-col gap-2">
-              {/* Which columns is the roster's answer, so none show before it. */}
-              {shownCut === undefined ? (
-                <PageLoading />
-              ) : (
-                <DataTable
-                  key={cut.value}
-                  ariaLabel={`Spend by ${cut.label.toLowerCase()}`}
-                  columns={fittedTable}
-                  rows={isLoading ? [] : visible}
-                  getRowKey={(row) => row.id}
-                  isLoading={isLoading}
-                  {...breakdownSortProps(sort, onSort)}
-                  emptyContent={
-                    <EmptyMessage>
-                      {isTableFailed
-                        ? "Could not load"
-                        : period === "6m"
-                          ? "Nothing was spent in this window."
-                          : "Nothing was spent in this window. Pick a longer one above."}
-                    </EmptyMessage>
-                  }
-                  mobileLayout="cards"
-                />
-              )}
+              {/* Loading in the fallback cut's shape until the roster says which
+                  cut leads. */}
+              <DataTable
+                key={cut.value}
+                ariaLabel={`Spend by ${cut.label.toLowerCase()}`}
+                columns={fittedTable}
+                rows={isLoading || shownCut === undefined ? [] : visible}
+                getRowKey={(row) => row.id}
+                isLoading={isLoading || shownCut === undefined}
+                loadingRows={loadingRows}
+                {...breakdownSortProps(sort, onSort)}
+                emptyContent={
+                  <EmptyMessage>
+                    {isTableFailed
+                      ? "Could not load"
+                      : period === "6m"
+                        ? "Nothing was spent in this window."
+                        : "Nothing was spent in this window. Pick a longer one above."}
+                  </EmptyMessage>
+                }
+                mobileLayout="cards"
+              />
             </TableScrollFrame>
           </div>
         )}

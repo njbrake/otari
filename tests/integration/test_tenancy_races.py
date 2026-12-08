@@ -17,7 +17,7 @@ from typing import Any, NamedTuple
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import BackgroundTasks, HTTPException, status
+from fastapi import BackgroundTasks
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -27,6 +27,7 @@ from sqlmodel import col
 from _mail_support import MAIL_CONFIGURED
 from gateway.adapters.api_key_format_adapter import DefaultApiKeyFormatAdapter
 from gateway.adapters.identity_provider_adapter import DeploymentIdentityProviderAdapter
+from gateway.adapters.signup_address_adapter import NullSignupAddressAdapter
 from gateway.adapters.signup_invite_adapter import NullSignupInviteAdapter
 from gateway.api.deps import get_api_key_service, get_user_access
 from gateway.api.deps.saved_views import get_saved_view_account_listener
@@ -38,7 +39,9 @@ from gateway.core.tokens import generate_token, hash_token
 from gateway.core.unit_of_work import UnitOfWork
 from gateway.exceptions.budget_exceptions import OrganizationScopeNotFoundError
 from gateway.exceptions.identity_exceptions import (
+    CurrentPasswordIncorrectError,
     EmailAlreadyInUseError,
+    OAuthAccountSignsInAnotherWayError,
     ResetTokenInvalidError,
     VerificationTokenInvalidError,
 )
@@ -51,7 +54,6 @@ from gateway.exceptions.organizations_exceptions import (
     LastWorkspaceError,
     MembershipUpdateError,
     NotAuthorizedError,
-    OrganizationMemberAlreadyExistsError,
     SignupRegistrationUnresolvedError,
     WorkspaceActivationSpendIdentityRevokedError,
     WorkspaceAlreadyExistsError,
@@ -62,13 +64,13 @@ from gateway.models.api_keys import APIKey, DisabledReason
 from gateway.models.budgets import SCOPE_WORKSPACE, SCOPE_WORKSPACE_MEMBER, ScopedBudget, ScopeType
 from gateway.models.identity import AddressAuthority, EmailAssertion, ProviderIdentity
 from gateway.models.tenancy import (
-    ActiveOrganizationMemberCreateRequest,
     ActiveOrganizationMemberUpdateRequest,  # noqa: E402
     InviteOrganizationMemberRequest,
     Organization,
     OrganizationCreateRequest,
     OrganizationMember,
     OrganizationMemberRole,
+    OrganizationMemberUpdate,
     User,
     Workspace,
     WorkspaceActivationState,
@@ -76,6 +78,7 @@ from gateway.models.tenancy import (
     WorkspaceCreate,
     WorkspaceMember,
     WorkspaceMemberActivationState,
+    WorkspaceMemberUpdate,
     WorkspacePublic,
 )
 from gateway.models.usage import UsageLog
@@ -117,7 +120,7 @@ from gateway.services.tenancy.provisioning_service import (
     BOOTSTRAP_IDENTITY_KEY,
     ensure_bootstrap_identity,
 )
-from gateway.services.tenancy.user_service import set_password
+from gateway.services.tenancy.user_service import set_password, update_password
 from gateway.services.tenancy.workspace_activation_service import (
     ACTIVATION_KEY_NAME,
     ActivationApiKeyPublic,
@@ -172,6 +175,29 @@ async def _seed_owner(db: AsyncSession) -> tuple[Organization, User]:
     )
     await db.commit()
     return organization, owner
+
+
+async def _seed_member(
+    db: AsyncSession,
+    organization: Organization,
+    *,
+    email: str,
+    status: str = "active",
+) -> User:
+    """Write the rows a member is made of, for a race whose subject is something else."""
+    member = await UserRepository(db).create_local_identity(
+        full_name=None,
+        active_organization_id=organization.id,
+        email=email,
+    )
+    await OrganizationMemberRepository(db).create_membership(
+        organization_id=organization.id,
+        user_id=member.id,
+        role="member",
+        status=status,
+    )
+    await db.commit()
+    return member
 
 
 async def _race(
@@ -334,54 +360,58 @@ async def test_concurrent_claims_of_one_address_leave_exactly_one_holder(
     assert len(holders) == 1
 
 
-async def test_concurrent_member_adds_create_one_identity(
+async def test_concurrent_invites_of_one_new_address_create_one_identity(
     async_db: AsyncSession,
     sessions: async_sessionmaker[AsyncSession],
 ) -> None:
-    """The email unique index decides, and the losers report the conflict."""
+    """One organization inviting one new address at once leaves one invitation and one identity.
+
+    Several organizations inviting one address is a different race, and there
+    every racer succeeds, because each is admitting the address somewhere else.
+
+    NOTE: The outcome counts do not say whether the racers overlapped. A
+    serialized run refuses each loser at the pending-invitation check and
+    produces the same counts, so this holds the outcome and not the mechanism
+    that reached it.
+    """
     _, owner = await _seed_owner(async_db)
+    config = GatewayConfig()
 
     async def attempt(session: AsyncSession) -> object:
         user = await UserRepository(session).get(owner.id)
         assert user is not None
         return await OrganizationService(
             session, **membership_writes(session)
-        ).create_active_organization_member_for_user(
+        ).invite_active_organization_member_for_user(
             user=user,
-            request=ActiveOrganizationMemberCreateRequest(email="ada@example.com"),
-            open_signup=False,
+            request=InviteOrganizationMemberRequest(email="ada@example.com"),
+            config=config,
+            mail_limit=NO_MAIL_LIMIT,
             blocked_addresses=NO_BLOCKED_ADDRESSES,
         )
 
     outcomes = await _race(sessions, attempt)
 
-    added = [outcome for outcome in outcomes if not isinstance(outcome, Exception)]
-    conflicts = [outcome for outcome in outcomes if isinstance(outcome, OrganizationMemberAlreadyExistsError)]
-    assert len(added) == 1
+    invited = [outcome for outcome in outcomes if not isinstance(outcome, Exception)]
+    conflicts = [outcome for outcome in outcomes if isinstance(outcome, InvitationAlreadyPendingError)]
+    assert len(invited) == 1
     assert len(conflicts) == _RACERS - 1
-    assert await UserRepository(async_db).get_by_email("ada@example.com") is not None
+    assert len(await _identities_with_email(async_db, "ada@example.com")) == 1
 
 
 async def test_concurrent_workspace_member_adds_conflict(
     async_db: AsyncSession,
     sessions: async_sessionmaker[AsyncSession],
 ) -> None:
-    _, owner = await _seed_owner(async_db)
-    service = OrganizationService(async_db, **membership_writes(async_db))
+    organization, owner = await _seed_owner(async_db)
     owner_row = await UserRepository(async_db).get(owner.id)
     assert owner_row is not None
-    added = await service.create_active_organization_member_for_user(
-        user=owner_row,
-        request=ActiveOrganizationMemberCreateRequest(email="ada@example.com"),
-        open_signup=False,
-        blocked_addresses=NO_BLOCKED_ADDRESSES,
-    )
+    added = await _seed_member(async_db, organization, email="ada@example.com")
     workspace_service = WorkspaceService(async_db, **membership_writes(async_db))
     workspace = await workspace_service.create_workspace(
         user=owner_row,
         workspace_create=WorkspaceCreate(name="Research"),
     )
-    assert added.user_id is not None
 
     async def attempt(session: AsyncSession) -> object:
         user = await UserRepository(session).get(owner.id)
@@ -389,7 +419,7 @@ async def test_concurrent_workspace_member_adds_conflict(
         return await WorkspaceService(session, **membership_writes(session)).add_member(
             user=user,
             workspace_id=workspace.id,
-            user_id=added.user_id,  # type: ignore[arg-type]
+            user_id=added.id,
         )
 
     outcomes = await _race(sessions, attempt)
@@ -745,6 +775,430 @@ async def test_concurrent_deletes_cannot_remove_the_last_workspace(
     assert remaining == 1
 
 
+async def test_a_workspace_delete_is_refused_once_its_actor_stops_managing_before_the_lock(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A manager demoted while their delete waits must not act on the authority they held."""
+    organization, owner = await _seed_owner(async_db)
+    users = UserRepository(async_db)
+    actor = await users.create_local_identity(full_name="Actor", active_organization_id=organization.id)
+    actor_id = actor.id
+    actor_membership_id = (
+        await OrganizationMemberRepository(async_db).create_membership(
+            organization_id=organization.id, user_id=actor_id, role="admin"
+        )
+    ).id
+    await async_db.commit()
+    creator = WorkspaceService(async_db, **membership_writes(async_db))
+    kept = await creator.create_workspace(user=owner, workspace_create=WorkspaceCreate(name="Kept"))
+    target = await creator.create_workspace(user=owner, workspace_create=WorkspaceCreate(name="Target"))
+    actor_read, resume = asyncio.Event(), asyncio.Event()
+    original_lock = OrganizationRepository.lock
+
+    async def delete(db: AsyncSession) -> None:
+        user = await UserRepository(db).get(actor_id)
+        assert user is not None
+        await WorkspaceService(db, **membership_writes(db)).delete_workspace(user=user, workspace_id=target.id)
+
+    async with sessions() as delayed:
+
+        async def hold_before_lock(repository: OrganizationRepository, organization_id: uuid.UUID) -> None:
+            if repository.db is delayed:
+                actor_read.set()
+                async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                    await resume.wait()
+            await original_lock(repository, organization_id)
+
+        monkeypatch.setattr(OrganizationRepository, "lock", hold_before_lock)
+        pending = asyncio.create_task(delete(delayed))
+        try:
+            async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                await actor_read.wait()
+            async with sessions() as demoter:
+                demoted = await OrganizationMemberRepository(demoter).get_by_id_and_organization(
+                    actor_membership_id, organization.id, refresh=True
+                )
+                assert demoted is not None
+                await OrganizationMemberRepository(demoter).update(demoted, OrganizationMemberUpdate(role="member"))
+                await demoter.commit()
+            resume.set()
+            with pytest.raises(NotAuthorizedError):
+                await pending
+        finally:
+            # Reached unfinished only when the body raised, and that failure is the one to report.
+            resume.set()
+            if not pending.done():
+                pending.cancel()
+                with contextlib.suppress(BaseException):
+                    await pending
+
+    async_db.expire_all()
+    surviving = await WorkspaceRepository(async_db).get(target.id)
+    assert surviving is not None and surviving.id == target.id
+    untouched = await WorkspaceRepository(async_db).get(kept.id)
+    assert untouched is not None
+
+
+async def test_a_creator_cannot_finish_deleting_a_workspace_once_demoted_from_the_organization(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Creating a workspace makes its creator its owner, and that role must not carry the delete past a demotion.
+
+    Deleting is an organization action, so the workspace role the creator still holds is not
+    authority for it.
+    """
+    organization, owner = await _seed_owner(async_db)
+    users = UserRepository(async_db)
+    actor = await users.create_local_identity(full_name="Actor", active_organization_id=organization.id)
+    actor_id = actor.id
+    actor_membership_id = (
+        await OrganizationMemberRepository(async_db).create_membership(
+            organization_id=organization.id, user_id=actor_id, role="admin"
+        )
+    ).id
+    await async_db.commit()
+    creator = WorkspaceService(async_db, **membership_writes(async_db))
+    await creator.create_workspace(user=owner, workspace_create=WorkspaceCreate(name="Kept"))
+    target = await creator.create_workspace(user=actor, workspace_create=WorkspaceCreate(name="Target"))
+    own_role = await WorkspaceMemberRepository(async_db).get_by_workspace_and_user(target.id, actor_id)
+    assert own_role is not None and own_role.role == "owner"
+    actor_read, resume = asyncio.Event(), asyncio.Event()
+    original_lock = OrganizationRepository.lock
+
+    async def delete(db: AsyncSession) -> None:
+        user = await UserRepository(db).get(actor_id)
+        assert user is not None
+        await WorkspaceService(db, **membership_writes(db)).delete_workspace(user=user, workspace_id=target.id)
+
+    async with sessions() as delayed:
+
+        async def hold_before_lock(repository: OrganizationRepository, organization_id: uuid.UUID) -> None:
+            if repository.db is delayed:
+                actor_read.set()
+                async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                    await resume.wait()
+            await original_lock(repository, organization_id)
+
+        monkeypatch.setattr(OrganizationRepository, "lock", hold_before_lock)
+        pending = asyncio.create_task(delete(delayed))
+        try:
+            async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                await actor_read.wait()
+            async with sessions() as demoter:
+                demoted = await OrganizationMemberRepository(demoter).get_by_id_and_organization(
+                    actor_membership_id, organization.id, refresh=True
+                )
+                assert demoted is not None
+                await OrganizationMemberRepository(demoter).update(demoted, OrganizationMemberUpdate(role="member"))
+                await demoter.commit()
+            resume.set()
+            with pytest.raises(NotAuthorizedError):
+                await pending
+        finally:
+            # Reached unfinished only when the body raised, and that failure is the one to report.
+            resume.set()
+            if not pending.done():
+                pending.cancel()
+                with contextlib.suppress(BaseException):
+                    await pending
+
+    async_db.expire_all()
+    surviving = await WorkspaceRepository(async_db).get(target.id)
+    assert surviving is not None and surviving.id == target.id
+
+
+# The ways an actor loses the authority these writes were authorized by, and the role it rested on.
+# A suspension ends their place in the organization, so it refuses even where their own workspace row
+# still manages the workspace. A demotion leaves that place, and the workspace row it keeps still
+# admits them. Demoting that workspace row too leaves an organization member with no managed
+# workspace, which refuses as well.
+_REVOCATIONS = pytest.mark.parametrize(
+    ("actor_organization_role", "revocation", "refused"),
+    [
+        ("admin", {"role": "member"}, False),
+        ("admin", {"status": "suspended"}, True),
+        # Managing through the workspace role alone: demoted there, the actor is refused.
+        ("member", None, True),
+    ],
+    ids=["demoted-to-member", "suspended", "workspace-role-revoked"],
+)
+
+
+async def _end_the_actor(
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    actor_membership_id: uuid.UUID,
+    revocation: dict[str, str],
+) -> None:
+    """Take the actor's management away by demoting them or by suspending them. Staged, not committed.
+
+    A suspension ends their place in the organization and leaves their workspace rows active, which
+    is where a read of the workspace role alone would still admit them.
+    """
+    membership = await OrganizationMemberRepository(db).get_by_id_and_organization(
+        actor_membership_id, organization_id, refresh=True
+    )
+    assert membership is not None
+    await OrganizationMemberRepository(db).update_membership(membership, revocation)
+    # What the real path tells the other domains, which leaves the workspace rows themselves alone.
+    listener = membership_writes(db)["membership_listener"]
+    await listener.organization_member_changed(
+        membership, await WorkspaceRepository(db).get_ids_by_organization(organization_id)
+    )
+
+
+@_REVOCATIONS
+async def test_a_workspace_member_add_is_refused_once_its_actor_stops_managing_before_the_lock(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    actor_organization_role: OrganizationMemberRole,
+    revocation: dict[str, str] | None,
+    refused: bool,
+) -> None:
+    """An actor who lost the role their add rested on must be refused, while a demoted admin still manages."""
+    organization, owner = await _seed_owner(async_db)
+    users = UserRepository(async_db)
+    actor = await users.create_local_identity(full_name="Actor", active_organization_id=organization.id)
+    joiner = await users.create_local_identity(full_name="Joiner", active_organization_id=organization.id)
+    actor_id, joiner_id = actor.id, joiner.id
+    actor_membership_id = (
+        await OrganizationMemberRepository(async_db).create_membership(
+            organization_id=organization.id, user_id=actor_id, role=actor_organization_role
+        )
+    ).id
+    await OrganizationMemberRepository(async_db).create_membership(
+        organization_id=organization.id, user_id=joiner_id, role="member"
+    )
+    await async_db.commit()
+    service = WorkspaceService(async_db, **membership_writes(async_db))
+    workspace = await service.create_workspace(user=owner, workspace_create=WorkspaceCreate(name="Research"))
+    await service.add_member(user=owner, workspace_id=workspace.id, user_id=actor_id, role="admin")
+    workspace_id = workspace.id
+    actor_read, resume = asyncio.Event(), asyncio.Event()
+    original_lock = WorkspaceRepository.lock
+
+    async def add(db: AsyncSession) -> None:
+        user = await UserRepository(db).get(actor_id)
+        assert user is not None
+        await WorkspaceService(db, **membership_writes(db)).add_member(
+            user=user, workspace_id=workspace_id, user_id=joiner_id, role="owner"
+        )
+
+    async with sessions() as delayed:
+
+        async def hold_before_lock(repository: WorkspaceRepository, workspace_id: uuid.UUID) -> None:
+            if repository.db is delayed:
+                actor_read.set()
+                async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                    await resume.wait()
+            await original_lock(repository, workspace_id)
+
+        monkeypatch.setattr(WorkspaceRepository, "lock", hold_before_lock)
+        pending = asyncio.create_task(add(delayed))
+        try:
+            async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                await actor_read.wait()
+            async with sessions() as demoter:
+                if revocation is None:
+                    # Taken away at the workspace instead: the actor manages through that role alone.
+                    demoters = WorkspaceMemberRepository(demoter)
+                    acting = await demoters.get_by_workspace_and_user(workspace_id, actor_id)
+                    assert acting is not None
+                    await demoters.update(acting, WorkspaceMemberUpdate(role="member"))
+                else:
+                    await _end_the_actor(demoter, organization.id, actor_membership_id, revocation)
+                await demoter.commit()
+            resume.set()
+            if refused:
+                with pytest.raises(NotAuthorizedError):
+                    await pending
+            else:
+                await pending
+        finally:
+            # Reached unfinished only when the body raised, and that failure is the one to report.
+            resume.set()
+            if not pending.done():
+                pending.cancel()
+                with contextlib.suppress(BaseException):
+                    await pending
+
+    async_db.expire_all()
+    granted = await WorkspaceMemberRepository(async_db).get_by_workspace_and_user(workspace_id, joiner_id)
+    if refused:
+        assert granted is None
+    else:
+        assert granted is not None and granted.role == "owner"
+
+
+@_REVOCATIONS
+async def test_a_workspace_member_role_change_is_refused_once_its_actor_stops_managing_before_the_lock(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    actor_organization_role: OrganizationMemberRole,
+    revocation: dict[str, str] | None,
+    refused: bool,
+) -> None:
+    """An actor who lost the role their change rested on must be refused, while a demoted admin may still make it."""
+    organization, owner = await _seed_owner(async_db)
+    users = UserRepository(async_db)
+    actor = await users.create_local_identity(full_name="Actor", active_organization_id=organization.id)
+    target = await users.create_local_identity(full_name="Target", active_organization_id=organization.id)
+    actor_id, target_id = actor.id, target.id
+    actor_membership_id = (
+        await OrganizationMemberRepository(async_db).create_membership(
+            organization_id=organization.id, user_id=actor_id, role=actor_organization_role
+        )
+    ).id
+    await OrganizationMemberRepository(async_db).create_membership(
+        organization_id=organization.id, user_id=target_id, role="member"
+    )
+    await async_db.commit()
+    service = WorkspaceService(async_db, **membership_writes(async_db))
+    workspace = await service.create_workspace(user=owner, workspace_create=WorkspaceCreate(name="Research"))
+    await service.add_member(user=owner, workspace_id=workspace.id, user_id=actor_id, role="admin")
+    await service.add_member(user=owner, workspace_id=workspace.id, user_id=target_id, role="member")
+    workspace_id = workspace.id
+    actor_read, resume = asyncio.Event(), asyncio.Event()
+    original_lock = WorkspaceRepository.lock
+
+    async def change_role(db: AsyncSession) -> None:
+        user = await UserRepository(db).get(actor_id)
+        assert user is not None
+        await WorkspaceService(db, **membership_writes(db)).update_member_role(
+            user=user, workspace_id=workspace_id, user_id=target_id, role="owner"
+        )
+
+    async with sessions() as delayed:
+
+        async def hold_before_lock(repository: WorkspaceRepository, workspace_id: uuid.UUID) -> None:
+            if repository.db is delayed:
+                actor_read.set()
+                async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                    await resume.wait()
+            await original_lock(repository, workspace_id)
+
+        monkeypatch.setattr(WorkspaceRepository, "lock", hold_before_lock)
+        pending = asyncio.create_task(change_role(delayed))
+        try:
+            async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                await actor_read.wait()
+            async with sessions() as demoter:
+                if revocation is None:
+                    # Taken away at the workspace instead: the actor manages through that role alone.
+                    demoters = WorkspaceMemberRepository(demoter)
+                    acting = await demoters.get_by_workspace_and_user(workspace_id, actor_id)
+                    assert acting is not None
+                    await demoters.update(acting, WorkspaceMemberUpdate(role="member"))
+                else:
+                    await _end_the_actor(demoter, organization.id, actor_membership_id, revocation)
+                await demoter.commit()
+            resume.set()
+            if refused:
+                with pytest.raises(NotAuthorizedError):
+                    await pending
+            else:
+                await pending
+        finally:
+            # Reached unfinished only when the body raised, and that failure is the one to report.
+            resume.set()
+            if not pending.done():
+                pending.cancel()
+                with contextlib.suppress(BaseException):
+                    await pending
+
+    async_db.expire_all()
+    changed = await WorkspaceMemberRepository(async_db).get_by_workspace_and_user(workspace_id, target_id)
+    assert changed is not None and changed.role == ("member" if refused else "owner")
+
+
+@_REVOCATIONS
+async def test_a_workspace_member_removal_is_refused_once_its_actor_stops_managing_before_the_lock(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    actor_organization_role: OrganizationMemberRole,
+    revocation: dict[str, str] | None,
+    refused: bool,
+) -> None:
+    """An actor who lost the role their removal rested on must be refused, while a demoted admin may still make it."""
+    organization, owner = await _seed_owner(async_db)
+    users = UserRepository(async_db)
+    actor = await users.create_local_identity(full_name="Actor", active_organization_id=organization.id)
+    target = await users.create_local_identity(full_name="Target", active_organization_id=organization.id)
+    actor_id, target_id = actor.id, target.id
+    actor_membership_id = (
+        await OrganizationMemberRepository(async_db).create_membership(
+            organization_id=organization.id, user_id=actor_id, role=actor_organization_role
+        )
+    ).id
+    await OrganizationMemberRepository(async_db).create_membership(
+        organization_id=organization.id, user_id=target_id, role="member"
+    )
+    await async_db.commit()
+    service = WorkspaceService(async_db, **membership_writes(async_db))
+    workspace = await service.create_workspace(user=owner, workspace_create=WorkspaceCreate(name="Research"))
+    await service.add_member(user=owner, workspace_id=workspace.id, user_id=actor_id, role="admin")
+    await service.add_member(user=owner, workspace_id=workspace.id, user_id=target_id, role="member")
+    workspace_id = workspace.id
+    actor_read, resume = asyncio.Event(), asyncio.Event()
+    original_lock = WorkspaceRepository.lock
+
+    async def remove(db: AsyncSession) -> None:
+        user = await UserRepository(db).get(actor_id)
+        assert user is not None
+        await WorkspaceService(db, **membership_writes(db)).remove_member(
+            user=user, workspace_id=workspace_id, user_id=target_id
+        )
+
+    async with sessions() as delayed:
+
+        async def hold_before_lock(repository: WorkspaceRepository, workspace_id: uuid.UUID) -> None:
+            if repository.db is delayed:
+                actor_read.set()
+                async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                    await resume.wait()
+            await original_lock(repository, workspace_id)
+
+        monkeypatch.setattr(WorkspaceRepository, "lock", hold_before_lock)
+        pending = asyncio.create_task(remove(delayed))
+        try:
+            async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                await actor_read.wait()
+            async with sessions() as demoter:
+                if revocation is None:
+                    # Taken away at the workspace instead: the actor manages through that role alone.
+                    demoters = WorkspaceMemberRepository(demoter)
+                    acting = await demoters.get_by_workspace_and_user(workspace_id, actor_id)
+                    assert acting is not None
+                    await demoters.update(acting, WorkspaceMemberUpdate(role="member"))
+                else:
+                    await _end_the_actor(demoter, organization.id, actor_membership_id, revocation)
+                await demoter.commit()
+            resume.set()
+            if refused:
+                with pytest.raises(NotAuthorizedError):
+                    await pending
+            else:
+                await pending
+        finally:
+            # Reached unfinished only when the body raised, and that failure is the one to report.
+            resume.set()
+            if not pending.done():
+                pending.cancel()
+                with contextlib.suppress(BaseException):
+                    await pending
+
+    async_db.expire_all()
+    kept = await WorkspaceMemberRepository(async_db).get_by_workspace_and_user(workspace_id, target_id)
+    assert (kept is not None) is refused
+
+
 class _PausingListener:
     """Delegates to the real listener, then holds the delete open until the racing writer settles.
 
@@ -1010,8 +1464,9 @@ async def test_a_deployment_ceiling_created_during_a_workspace_delete_leaves_no_
 ) -> None:
     """A ceiling created through the operator's route must not outlive its scope either.
 
-    The route checks the scope exists and then inserts on a session of its own, so a
-    deletion committing between the two leaves a ceiling that nothing sweeps.
+    The route hands the write to the service, which takes the workspace lock before it
+    checks the scope and inserts. Called directly here, so the refusal arrives as the
+    domain error the HTTP layer turns into a 404.
     """
     owner, target, membership = await _seed_a_workspace_to_delete(async_db)
     budget_id = await create_budget(async_db, max_budget=10.0)
@@ -1023,8 +1478,8 @@ async def test_a_deployment_ceiling_created_during_a_workspace_delete_leaves_no_
         ready.set()
         return await create_scoped_budget(
             CreateScopedBudgetRequest(scope_type=scope_type, scope_id=scope_id, budget_id=budget_id),
-            session,
-            OrganizationService(session, membership_listener=None),
+            target.organization_id,
+            _budget_service(session),
         )
 
     race = await _race_a_workspace_delete(
@@ -1039,8 +1494,7 @@ async def test_a_deployment_ceiling_created_during_a_workspace_delete_leaves_no_
     assert [ceiling.scope_id for ceiling in ceilings if ceiling.scope_id in gone] == []
     # The negative above would pass on a create that never contended. These say it did.
     assert race.contended
-    assert isinstance(race.produced, HTTPException)
-    assert race.produced.status_code == status.HTTP_404_NOT_FOUND
+    assert isinstance(race.produced, OrganizationScopeNotFoundError)
 
 
 async def test_a_workspace_delete_sweeps_a_ceiling_that_won_the_lock(
@@ -1126,22 +1580,7 @@ async def test_concurrent_invites_to_a_suspended_membership_produce_one_pending_
     invitation for the one membership.
     """
     organization, owner = await _seed_owner(async_db)
-    owner_row = await UserRepository(async_db).get(owner.id)
-    assert owner_row is not None
-    added = await OrganizationService(
-        async_db, **membership_writes(async_db)
-    ).create_active_organization_member_for_user(
-        user=owner_row,
-        request=ActiveOrganizationMemberCreateRequest(email="grace@example.com"),
-        open_signup=False,
-        blocked_addresses=NO_BLOCKED_ADDRESSES,
-    )
-    assert added.organization_member_id is not None
-    assert added.user_id is not None
-    await OrganizationService(async_db, **membership_writes(async_db)).remove_active_organization_member_for_user(
-        user=owner_row,
-        organization_member_id=added.organization_member_id,
-    )
+    invitee = await _seed_member(async_db, organization, email="grace@example.com", status="suspended")
     config = GatewayConfig()
 
     async def attempt(session: AsyncSession) -> object:
@@ -1169,9 +1608,7 @@ async def test_concurrent_invites_to_a_suspended_membership_produce_one_pending_
     assert len(invited) == 1
     assert len(conflicts) == _RACERS - 1
 
-    membership = await OrganizationMemberRepository(async_db).get_by_organization_and_user(
-        organization.id, added.user_id
-    )
+    membership = await OrganizationMemberRepository(async_db).get_by_organization_and_user(organization.id, invitee.id)
     assert membership is not None
     pending = await InvitationRepository(async_db).get_pending_by_organization_members([membership.id])
     assert len(pending) == 1
@@ -1321,6 +1758,7 @@ async def test_a_signup_racing_a_password_accept_never_overwrites_the_winner(
                     background_tasks=BackgroundTasks(),
                     blocked_addresses=NO_BLOCKED_ADDRESSES,
                     invites=NullSignupInviteAdapter(),
+                    signup_addresses=NullSignupAddressAdapter(),
                     submission=user_service.SignupSubmission(
                         email="iris@example.com", password=f"signup-password-{index}"
                     ),
@@ -1399,6 +1837,7 @@ async def test_a_password_accept_waits_for_a_signup_hashing_under_its_locks(
                     background_tasks=BackgroundTasks(),
                     blocked_addresses=NO_BLOCKED_ADDRESSES,
                     invites=NullSignupInviteAdapter(),
+                    signup_addresses=NullSignupAddressAdapter(),
                     submission=user_service.SignupSubmission(email="iris@example.com", password="signup-password"),
                     **claim_writes(session),
                 )
@@ -1498,6 +1937,7 @@ async def test_concurrent_open_signups_of_one_address_register_one_identity(
             background_tasks=BackgroundTasks(),
             blocked_addresses=NO_BLOCKED_ADDRESSES,
             invites=NullSignupInviteAdapter(),
+            signup_addresses=NullSignupAddressAdapter(),
             submission=user_service.SignupSubmission(email="nova@example.com", password="signup-password"),
             **claim_writes(session),
         )
@@ -1594,6 +2034,7 @@ async def test_concurrent_open_signup_claims_of_an_unwanted_identity_found_one_o
             background_tasks=BackgroundTasks(),
             blocked_addresses=NO_BLOCKED_ADDRESSES,
             invites=NullSignupInviteAdapter(),
+            signup_addresses=NullSignupAddressAdapter(),
             submission=user_service.SignupSubmission(email="nova@example.com", password="signup-password"),
             **claim_writes(session),
         )
@@ -1639,6 +2080,249 @@ async def test_concurrent_oauth_claims_of_an_unwanted_identity_found_one_organiz
 
     assert outcomes == [identity_id] * _RACERS
     assert await _organization_count(async_db) == organizations_before + 1
+
+
+async def _claimable_member(db: AsyncSession) -> uuid.UUID:
+    """An account an organization still wants, holding an address nobody has verified and no way in."""
+    organization, _ = await _seed_owner(db)
+    account = await UserRepository(db).create_local_identity(
+        email="ada@example.com", full_name=None, active_organization_id=organization.id
+    )
+    await OrganizationMemberRepository(db).create_membership(
+        organization_id=organization.id, user_id=account.id, role="member"
+    )
+    await db.commit()
+    return account.id
+
+
+async def test_a_provider_sign_in_refuses_a_password_that_lands_while_it_settles_a_tenancy(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The rule is asked again on the account read after the tenancy is settled.
+
+    Settling it commits wherever the caller holds no block of its own, which releases the account's
+    row lock, so a first password can land before the sign-in reads the account again. Asked only
+    once, the sign-in admitted the account on the row it read before that and then destroyed the
+    password, reporting ``password_removed``.
+    """
+    account_id = await _claimable_member(async_db)
+
+    async with sessions() as session:
+        organizations = OrganizationService(session, **membership_writes(session))
+        settle = organizations.provision_tenancy_for_claim
+
+        async def settle_then_let_a_password_land(identity: User, **kwargs: object) -> bool:
+            """Settle the tenancy, which commits, and set a first password in the window that opens."""
+            settled = await settle(identity, **kwargs)  # type: ignore[arg-type]
+            async with sessions() as other:
+                holder = await UserRepository(other).get(account_id)
+                assert holder is not None
+                await set_password(
+                    other,
+                    holder,
+                    new_password="a-first-password",  # noqa: S106 - the password under test
+                    sso_enforcement=NO_SSO_ENFORCEMENT,
+                    authority=AddressAuthority.SESSION,
+                )
+            return settled
+
+        monkeypatch.setattr(organizations, "provision_tenancy_for_claim", settle_then_let_a_password_land)
+        adapter = DeploymentIdentityProviderAdapter(
+            UserRepository(session),
+            organizations,
+            functools.partial(user_service.forget_unproven_access, session),
+            open_signup=False,
+        )
+
+        with pytest.raises(OAuthAccountSignsInAnotherWayError):
+            await adapter.resolve(
+                ProviderIdentity(
+                    provider="google",
+                    subject="ada-subject",
+                    email="ada@example.com",
+                    full_name=None,
+                    email_verified=EmailAssertion.VERIFIED,
+                )
+            )
+
+    async_db.expire_all()
+    account = await UserRepository(async_db).get(account_id)
+    assert account is not None
+    assert account.hashed_password is not None
+    assert account.oauth_provider is None
+
+
+async def test_a_password_change_cannot_undo_a_recovery_it_proved_itself_against(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """The password a caller proves must be the one the account holds when the change is written.
+
+    A session opened before a recovery can prove the password the recovery replaced. Proved against
+    a copy read earlier, that change passed and its write landed after the recovery, so whoever held
+    the old password took the account back.
+    """
+    account_id = await _claimable_member(async_db)
+    async with sessions() as session:
+        identity = await UserRepository(session).get(account_id)
+        assert identity is not None
+        await set_password(
+            session,
+            identity,
+            new_password="the-first-password",  # noqa: S106 - the password under test
+            sso_enforcement=NO_SSO_ENFORCEMENT,
+            authority=AddressAuthority.SESSION,
+        )
+
+    async with sessions() as stale, sessions() as operator:
+        # The copy a caller resolved before the recovery, holding the password it is about to prove.
+        stale_copy = await UserRepository(stale).get(account_id)
+        assert stale_copy is not None
+        recovering = await UserRepository(operator).get(account_id)
+        assert recovering is not None
+        await set_password(
+            operator,
+            recovering,
+            new_password="the-recovered-password",  # noqa: S106 - the password under test
+            sso_enforcement=NO_SSO_ENFORCEMENT,
+            authority=AddressAuthority.OPERATOR,
+        )
+
+        with pytest.raises(CurrentPasswordIncorrectError):
+            await update_password(
+                stale,
+                stale_copy,
+                current_password="the-first-password",  # noqa: S106 - the password under test
+                new_password="the-attackers-password",  # noqa: S106 - the password under test
+                sso_enforcement=NO_SSO_ENFORCEMENT,
+            )
+
+    async_db.expire_all()
+    account = await UserRepository(async_db).get(account_id)
+    assert account is not None
+    assert await verify_password_async("the-recovered-password", account.hashed_password or "")
+
+
+class _CommittingEnforcement:
+    """An ``SsoEnforcement`` whose check commits, the way the real one's Unit of Work block does.
+
+    `OIDCConnectionService.refuses_every_membership` opens a block on the caller's own session, which
+    commits wherever no caller holds one, and a commit drops every row lock the transaction holds.
+    ``NO_SSO_ENFORCEMENT`` refuses nothing and commits nothing, so it hides the window this models.
+    """
+
+    def __init__(self, session: AsyncSession, inside_the_window: Callable[[], Awaitable[None]]) -> None:
+        self._session = session
+        self._inside_the_window = inside_the_window
+
+    async def refuses_every_membership(self, *, user: User) -> bool:
+        del user
+        await self._session.commit()
+        await self._inside_the_window()
+        return False
+
+    async def blocks_membership(self, *, user: User, organization: Organization) -> bool:
+        return await NO_SSO_ENFORCEMENT.blocks_membership(user=user, organization=organization)
+
+    async def blocks_joining(
+        self, *, organization_id: uuid.UUID, role: OrganizationMemberRole, user_id: uuid.UUID
+    ) -> bool:
+        return await NO_SSO_ENFORCEMENT.blocks_joining(organization_id=organization_id, role=role, user_id=user_id)
+
+    async def revoke_refused_sessions(self, *, organization: Organization) -> None:
+        await NO_SSO_ENFORCEMENT.revoke_refused_sessions(organization=organization)
+
+
+async def test_a_password_change_refuses_a_recovery_that_landed_after_its_proof(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """The hash a caller proved must still be the one the row holds when the new one is written.
+
+    The lock taken before the proof does not reach the write. The sign-in enforcement check commits,
+    which drops that lock, and the new password is hashed after it, so a recovery can land between
+    the proof and the write while nothing asks the proof again.
+    """
+    account_id = await _claimable_member(async_db)
+    async with sessions() as seed:
+        first = await UserRepository(seed).get(account_id)
+        assert first is not None
+        await set_password(
+            seed,
+            first,
+            new_password="the-first-password",  # noqa: S106 - the password under test
+            sso_enforcement=NO_SSO_ENFORCEMENT,
+            authority=AddressAuthority.SESSION,
+        )
+
+    async def recover() -> None:
+        """What a deployment operator's recovery commits, in the window the enforcement check opens."""
+        async with sessions() as operator:
+            recovering = await UserRepository(operator).get(account_id)
+            assert recovering is not None
+            await set_password(
+                operator,
+                recovering,
+                new_password="the-recovered-password",  # noqa: S106 - the password under test
+                sso_enforcement=NO_SSO_ENFORCEMENT,
+                authority=AddressAuthority.OPERATOR,
+            )
+
+    async with sessions() as caller:
+        copy = await UserRepository(caller).get(account_id)
+        assert copy is not None
+
+        with pytest.raises(CurrentPasswordIncorrectError):
+            await update_password(
+                caller,
+                copy,
+                current_password="the-first-password",  # noqa: S106 - the password under test
+                new_password="the-attackers-password",  # noqa: S106 - the password under test
+                sso_enforcement=_CommittingEnforcement(caller, recover),
+            )
+
+    async_db.expire_all()
+    account = await UserRepository(async_db).get(account_id)
+    assert account is not None
+    assert await verify_password_async("the-recovered-password", account.hashed_password or "")
+
+
+async def test_a_first_password_decides_from_the_account_and_not_from_its_callers_copy(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """The password path decides from the row under its lock, not from the copy its caller resolved.
+
+    A route resolves the account before calling, so anything that commits between that read and the
+    lock is invisible to the copy. Re-reading under the lock is what stops a date already recorded
+    being read as absent and stamped again.
+    """
+    account_id = await _claimable_member(async_db)
+    verified_at = datetime.now(UTC) - timedelta(days=30)
+    async with sessions() as holder, sessions() as writer:
+        caller_copy = await UserRepository(writer).get(account_id)
+        assert caller_copy is not None
+        already_verified = await UserRepository(holder).get(account_id)
+        assert already_verified is not None
+        already_verified.email_verified_at = verified_at
+        holder.add(already_verified)
+        await holder.commit()
+
+        await set_password(
+            writer,
+            caller_copy,
+            new_password="a-first-password",  # noqa: S106 - the password under test
+            sso_enforcement=NO_SSO_ENFORCEMENT,
+            authority=AddressAuthority.SESSION,
+        )
+
+    async_db.expire_all()
+    account = await UserRepository(async_db).get(account_id)
+    assert account is not None
+    assert account.hashed_password is not None
+    assert account.email_verified_at == verified_at
 
 
 async def test_a_lost_registration_whose_winner_cannot_be_read_is_unresolved(
