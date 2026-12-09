@@ -555,7 +555,8 @@ export function KeysPage() {
     (needsMe && isMePending) ||
     (usageRead === "pending" && usage.failureCount === 0)
   // Decided while loading too, so the lanes do not move when the rows land:
-  // only the operator is listed other people's keys.
+  // only the operator, or an organization owner or admin, is listed other
+  // people's keys.
   const showOwner = manages && (isLoading || listsOtherPeoplesKeys(allKeys, me))
   // A member is listed their own keys alone, so another person's never come
   // back however the URL asks.
