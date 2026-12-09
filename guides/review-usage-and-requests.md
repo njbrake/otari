@@ -128,11 +128,12 @@ before a provider was picked, share one **Unknown provider** row, so the rows
 still add up to the total.
 
 Anyone else sees only their own requests in the selected workspace: what they
-spent (split into charged and not charged as above), the spend limit on them
-there, their tokens and their sessions. Their **Needs attention** lists their
-own refused and failed requests of the last 24 hours and their own keys that
-expire within the week, and **Recent failures** lists their own failed
-requests.
+spent (split into charged and not charged as above), their tokens and their
+sessions, and the spend limit on them there with how much of it is left. Where
+several limits are on them, it is the one closest to its cap. Their **Needs
+attention** lists their own refused and failed requests of the last 24 hours
+and their own keys that expire within the week, and **Recent failures** lists
+their own failed requests.
 **Where it went** breaks their spend down by **API keys**, **Models**,
 **Providers**, **Sessions**, **Channels**, **Routing policies** or **Tools**,
 with the same columns, sorting and chart, and each row ends with **Sessions**,
@@ -343,10 +344,6 @@ them on the workspace Activity showed instead, or on all workspaces, and a
 **Workspace** control beside the title says which and changes it. Picking a
 workspace in the dashboard's switcher goes back to following it.
 
-The **Router savings** tab beside them has its own period control and none of
-these filters; it is covered under
-[Agent model recommendations](https://docs.otari.ai/reference/gateway/routing#agent-model-recommendations).
-
 ## Find one request
 
 To find one request, open `/requests?request=<id>` with the `Otari-Request-ID`
@@ -383,3 +380,10 @@ request ID with a copy control and where the request sits in the page (`3 /
 The buttons along the bottom filter the log to the request's session, model or
 gateway tool, and on a chat request **Open in Playground** opens the model
 that served it.
+
+## Ask your agent instead
+
+The same spend, requests and traces are readable from Claude Code, pi or any
+other MCP client, so you can ask "what did we spend on each model last week?"
+or "why did this request fail?" without leaving your editor. Connect it with an
+access token: see [Read Otari from your agent](read-otari-from-your-agent.md).

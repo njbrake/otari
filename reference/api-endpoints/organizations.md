@@ -56,10 +56,6 @@
 [OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
 {% endopenapi-operation %}
 
-{% openapi-operation spec="otari-openapi-spec-preview" path="/api/v1/organizations/me/members" method="post" %}
-[OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
-{% endopenapi-operation %}
-
 {% openapi-operation spec="otari-openapi-spec-preview" path="/api/v1/organizations/me/members/{organization_member_id}" method="patch" %}
 [OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
 {% endopenapi-operation %}
@@ -81,6 +77,10 @@
 {% endopenapi-operation %}
 
 {% openapi-operation spec="otari-openapi-spec-preview" path="/api/v1/organizations/me/pending-memberships/{organization_member_id}/decline" method="post" %}
+[OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
+{% endopenapi-operation %}
+
+{% openapi-operation spec="otari-openapi-spec-preview" path="/api/v1/organizations/me/private-inference" method="put" %}
 [OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
 {% endopenapi-operation %}
 

@@ -21,6 +21,7 @@ Otari never guesses from content.
 | opencode's own session id | `x-opencode-session-id`, sent on every request | `harness` |
 | Amp's own thread id | `x-amp-thread-id`, sent on every request | `harness` |
 | goose's own session id | `agent-session-id`, sent on every request | `harness` |
+| DeepSeek Harness's own session id | `x-deepseek-harness-session-id`, sent on every request of its DeepSeek provider | `harness` |
 | Codex's own session id | `thread-id`, or `session-id` without one, when `originator` or `User-Agent` starts with `codex` | `harness` |
 | Kilo Code's own session id | `x-session-id`, when `User-Agent` starts with `Kilo-Code/` or `kilo/` | `harness` |
 | Crush's own session id | `x-session-id`, when `User-Agent` starts with `Charm-Crush/` | `harness` |
@@ -28,6 +29,7 @@ Otari never guesses from content.
 | Roo Code's own task id | `session_id`, when `originator` is `roo-code` or `User-Agent` starts with `roo-code/` | `harness` |
 | Mistral Vibe's root session id | `x-affinity`, when `User-Agent` starts with `Mistral-Vibe/` or `mistral-client-python/Mistral-Vibe/` | `harness` |
 | OpenClaw's own session id | `session_id`, else `x-session-affinity`, when `originator` is `openclaw` or `User-Agent` starts with `openclaw/` | `harness` |
+| oh-my-pi's own session id | `x-session-id`, sent from version 19.2.0 on the APIs other than Anthropic's, when `User-Agent` starts with `omp/` | `harness` |
 | A LiteLLM session id, which OpenHands sends | `x-litellm-session-id` | `harness` |
 | A Claude Code span's session | `session.id` on an exported span | `otlp` |
 | An OTLP span's Claude session | `anthropic.session.id` on an exported span | `otlp` |
@@ -67,6 +69,10 @@ Otari never guesses from content.
   first, so filtering by `harness` or `otlp` alone can miss it.
 - A session belongs to the user whose API key sent it. Two people using the same
   label get two sessions, and a session never crosses workspaces.
+- An OTLP label, `otari.user_session_label` or `otari.session_label`, is kept only
+  when it is identifier-shaped: letters, digits, and `. _ : / -`, up to 256
+  characters. A label with a space or any other character is dropped, and the
+  span's usage is still recorded.
 
 Usage groups spend by the same sessions: a request's usage row records its
 session's trace id as `source_label`, so a session in one view finds its match in
