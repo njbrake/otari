@@ -30,7 +30,11 @@ from sqlalchemy import (
     union_all,
     update,
 )
+from sqlalchemy import cast as sa_cast
 from sqlalchemy import cast as sql_cast
+from sqlalchemy import literal as sa_literal
+from sqlalchemy import literal_column as sa_literal_column
+from sqlalchemy.dialects.postgresql import JSONB
 
 from gateway.core.metered_pricing import ChargeLine
 from gateway.core.sql import (
@@ -98,6 +102,10 @@ def new_usage_row(
     completion_tokens: int | None = None,
     total_tokens: int | None = None,
     deployment_paid: bool = False,
+    requested_model: str | None = None,
+    cache_read_tokens: int | None = None,
+    enclave_attestation: dict[str, Any] | None = None,
+    source_label: str | None = None,
 ) -> UsageLog:
     """A new usage row holding these values, with a fresh id and the current time."""
     return UsageLog(
@@ -120,6 +128,10 @@ def new_usage_row(
         completion_tokens=completion_tokens,
         total_tokens=total_tokens,
         deployment_paid=deployment_paid,
+        requested_model=requested_model,
+        cache_read_tokens=cache_read_tokens,
+        enclave_attestation=enclave_attestation,
+        source_label=source_label,
     )
 
 
@@ -624,7 +636,7 @@ def _excluding(column: Any, values: list[str], *, nullable: bool) -> ColumnEleme
     return or_(column.is_(None), outside) if nullable else outside
 
 
-def usage_conditions(filters: UsageFilters, scope: UsageScope) -> list[ColumnElement[bool]]:
+def usage_conditions(filters: UsageFilters, scope: UsageScope, dialect: str) -> list[ColumnElement[bool]]:
     """Build the WHERE conditions every usage read shares.
 
     Keeping this in one place is what makes a paginator's total match the rows
@@ -643,12 +655,12 @@ def usage_conditions(filters: UsageFilters, scope: UsageScope) -> list[ColumnEle
         conditions.append(UsageLog.timestamp >= utc_bound(filters.start_date))
     if filters.end_date is not None:
         conditions.append(UsageLog.timestamp < utc_bound(filters.end_date))
-    return [*conditions, *_row_only_conditions(filters)]
+    return [*conditions, *_row_only_conditions(filters, dialect)]
 
 
-def _row_only_conditions(filters: UsageFilters) -> list[ColumnElement[bool]]:
+def _row_only_conditions(filters: UsageFilters, dialect: str) -> list[ColumnElement[bool]]:
     """The filters over what only a usage row carries. A read with any of them takes no hour from the rollups."""
-    conditions = [match_any(_tag_expr(key), values) for key, values in filters.tags.items()]
+    conditions = [match_any(_tag_expr(key, dialect), values) for key, values in filters.tags.items()]
     if filters.request_group_id:
         # A one-id lookup stays an equality test so it uses the index the same way
         # a single-row fetch would; the IN form is for the dashboard's batched
@@ -718,9 +730,36 @@ def _deployment_paid_cost_expr() -> Any:
     return func.coalesce(UsageLog.deployment_paid_cost, case((UsageLog.deployment_paid, UsageLog.cost), else_=None))
 
 
-def _tag_expr(key: str) -> Any:
-    """The value of tag ``key`` on a row, or null when the row does not carry it."""
-    return UsageLog.tags[key].as_string()
+def _tag_expr(key: str, dialect_name: str) -> Any:
+    """The value of tag ``key`` on a row, or null when the row does not carry it.
+
+    A JSON path names a member by text, and the text SQLite's ``json_extract``
+    parses is not the text Postgres' ``#>>`` parses: a key holding a double quote
+    reads as itself under one and as nothing under the other, and a backslash
+    splits the difference again. Both engines also ship more than one such parser
+    across the versions in use, so no single escaping covers them.
+
+    The key's value is read from the object's own members instead, matched by
+    name, which is the key compared as a string rather than smuggled through a
+    path. SQLite's ``json_each`` returns the members of an object; Postgres'
+    ``jsonb_each_text`` does, once the column is cast, since the column is plain
+    ``json``.
+    """
+    return sa_cast(_tag_members(key, dialect_name).correlate(UsageLog).scalar_subquery(), String)
+
+
+def _tag_members(key: str, dialect_name: str) -> Any:
+    """The row's members under the name ``key``, one row of ``value`` per occurrence."""
+    if dialect_name == "postgresql":
+        # A row with no tags holds SQL NULL, and Postgres rejects every JSON value
+        # short of an object, so the members are read only of an object.
+        tags = sa_cast(UsageLog.tags, JSONB)
+        members = func.jsonb_each_text(case((func.jsonb_typeof(tags) == "object", tags), else_=None))
+    else:
+        # json_each() reads a NULL or a scalar as no members, so nothing to guard.
+        members = func.json_each(UsageLog.tags)
+    valued = members.table_valued("key", "value")
+    return select(sa_literal_column("value")).select_from(valued).where(valued.c.key == sa_literal(key))
 
 
 def _request_count_expr(status_filter: str | None = None) -> Any:
@@ -1359,7 +1398,7 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
         labels: UsageSortLabels | None = None,
     ) -> list[UsageLog]:
         """The rows matching these filters inside this scope, in the order asked for, newest first by default."""
-        stmt = select(UsageLog).where(*usage_conditions(filters, scope))
+        stmt = select(UsageLog).where(*usage_conditions(filters, scope, dialect_name(self.db)))
         user_name: Any = null()
         key_name: Any = null()
         if labels is not None and sort == "user":
@@ -1382,7 +1421,7 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
         read by rank and interpolated the same way, and both engines agree.
         """
         measured = [
-            *usage_conditions(filters, scope),
+            *usage_conditions(filters, scope, dialect_name(self.db)),
             UsageLog.status != "absorbed",
             UsageLog.latency_ms.is_not(None),
         ]
@@ -1600,7 +1639,7 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
             return {}
         column = _dimension_expr(UsageLog.__table__.c, dimension)
         measured = [
-            *usage_conditions(filters, scope),
+            *usage_conditions(filters, scope, dialect_name(self.db)),
             UsageLog.status != "absorbed",
             UsageLog.latency_ms.is_not(None),
         ]
@@ -1663,7 +1702,7 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
             requests: Any = _request_count_expr(single_status(filters))
             errors: Any = func.coalesce(func.sum(case((UsageLog.status == "error", 1), else_=0)), 0)
             cost: Any = func.coalesce(func.sum(UsageLog.cost), 0.0)
-            where = usage_conditions(filters, scope)
+            where = usage_conditions(filters, scope, dialect_name(self.db))
         else:
             relation = await self._usage_rows(filters, scope)
             column = relation.c[_VALUE_COLUMNS[group_by]]
@@ -1794,7 +1833,7 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
         self, filters: UsageFilters, scope: UsageScope, *, tag_key: str, limit: int | None
     ) -> list[UsageGroupRow]:
         """:meth:`groups` by one tag's values, which only the rows carry."""
-        column = _tag_expr(tag_key)
+        column = _tag_expr(tag_key, dialect_name(self.db))
         cost_sum = func.coalesce(func.sum(UsageLog.cost), 0.0)
         stmt = (
             select(
@@ -1805,7 +1844,7 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
                 func.coalesce(func.sum(case((UsageLog.counts_toward_budget, UsageLog.cost), else_=0)), 0.0),
                 func.coalesce(func.sum(case((UsageLog.status == "error", 1), else_=0)), 0),
             )
-            .where(*usage_conditions(filters, scope))
+            .where(*usage_conditions(filters, scope, dialect_name(self.db)))
             .group_by(column)
             .order_by(cost_sum.desc())
         )
@@ -2043,7 +2082,7 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
         table's columns. ``rows_only`` reads the rows alone, with the routing
         policy each one was served through, which the rollups do not keep.
         """
-        conditions = [*usage_conditions(filters, scope), *extra(UsageLog.__table__.c)]
+        conditions = [*usage_conditions(filters, scope, dialect_name(self.db)), *extra(UsageLog.__table__.c)]
         if rows_only:
             return _raw_rows(conditions, with_policy=True).subquery("usage_rows")
         window = await self._rollup_window(filters)
@@ -2073,7 +2112,11 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
         A missing bound leaves that side open: the rollups then serve every hour
         on it that no write has marked.
         """
-        if not self._rollups or _row_only_conditions(filters) or dialect_name(self.db) != "postgresql":
+        if (
+            not self._rollups
+            or _row_only_conditions(filters, dialect_name(self.db))
+            or dialect_name(self.db) != "postgresql"
+        ):
             return None
         whole_start = _ceil_hour(filters.start_date) if filters.start_date is not None else None
         whole_end = _floor_hour(filters.end_date) if filters.end_date is not None else None

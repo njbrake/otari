@@ -30,6 +30,7 @@ import {
   type ToolUsage,
 } from "./activityModel"
 import { DetailField } from "./DetailField"
+import { EnclaveAttestation } from "./EnclaveAttestation"
 import { RoutingPlan } from "./RoutingPlan"
 import { apiKeyLabel } from "./requestColumns"
 import {
@@ -170,6 +171,9 @@ export function RequestDetail({
           the request instead. */}
       {entry.policy_name !== null && entry.policy_name !== undefined ? (
         <RoutingPlan entry={entry} />
+      ) : null}
+      {entry.enclave_attestation ? (
+        <EnclaveAttestation attestation={entry.enclave_attestation} />
       ) : null}
       <Section title="Request">
         <div className={GRID}>
@@ -381,6 +385,10 @@ export function RequestDetail({
           </DetailField>
           <DetailField label="Total time">
             {formatLatencyCell(entry.latency_ms)}
+          </DetailField>
+          {/* Otari's share of the two times above: until it first called a provider. */}
+          <DetailField label="Time to dispatch">
+            {formatLatencyCell(entry.dispatch_ms ?? null)}
           </DetailField>
           <DetailField label="Throughput">
             {entry.output_tokens_per_second == null

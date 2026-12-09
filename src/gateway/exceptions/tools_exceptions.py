@@ -172,13 +172,14 @@ class McpServerRequestLimitError(TenancyError):
 
 
 class ContainerOnManagedCredentialError(TenancyValidationError):
-    """A request named a container on a provider account this gateway shares across workspaces."""
+    """A request named provider-side state on a provider account this gateway shares across workspaces."""
 
     def __init__(self) -> None:
         super().__init__(
             "container cannot be used on this route: it resolves to a provider account this gateway "
-            "manages on behalf of many workspaces, and a container id addresses state on that account "
-            "rather than on your workspace. Use a model served by your own provider key."
+            "manages on behalf of many workspaces, and a container, file or skill id addresses state "
+            "on that account rather than on your workspace. Attach the file as an input item, or use a "
+            "model served by your own provider key."
         )
 
 
@@ -528,7 +529,7 @@ class WebSearchKeyOptionsUnreadableError(TenancyValidationError):
 
 
 class WebSearchKeySettingRefusedError(TenancyValidationError):
-    """A key's ``api_base`` or ``options`` its provider, or this deployment, does not take."""
+    """A key's ``api_base``, ``options`` or ``fetch_tool`` its provider, its kind or this deployment does not take."""
 
     def __init__(self, field: str, problem: str):
         super().__init__(f"{field}: {problem}")
@@ -669,15 +670,20 @@ class DirectToolFailedError(TenancyError):
     ``message`` is the provider's own account, for the usage row and the log
     only, since it can quote the upstream body. ``headers`` carry the failure's
     safe fields for the caller (decision 67), and ``upstream_status`` is the
-    provider's HTTP status when it gave one.
+    provider's HTTP status when it gave one. ``internal`` marks a failure the
+    gateway's side raised rather than the provider's answer, such as an
+    unexpected exception in the fetcher or a missing credential.
     """
 
     status_code = status.HTTP_502_BAD_GATEWAY
 
-    def __init__(self, message: str, *, headers: dict[str, str], upstream_status: int | None) -> None:
+    def __init__(
+        self, message: str, *, headers: dict[str, str], upstream_status: int | None, internal: bool = False
+    ) -> None:
         super().__init__(message)
         self.headers = headers
         self.upstream_status = upstream_status
+        self.internal = internal
 
 
 class DirectSearchFailedError(DirectToolFailedError):
@@ -699,11 +705,15 @@ class DirectFetchNotEnabledError(TenancyValidationError):
 
 
 class DirectFetchUrlRefusedError(TenancyValidationError):
-    """A direct fetch of a URL the gateway's own checks refuse: not a public http or https URL, or a private address."""
+    """A direct fetch of a URL the gateway's own checks refuse: not a public http or https URL, or a private address.
+
+    A host that does not resolve, or resolves to a private address, is refused the same way.
+    """
 
     def __init__(self) -> None:
         super().__init__(
-            "The URL cannot be fetched: it is not a valid public http or https URL, or it names a private address."
+            "The URL cannot be fetched: it is not a valid public http or https URL, "
+            "its host cannot be resolved, or it names a private address."
         )
 
 

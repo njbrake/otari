@@ -6,7 +6,7 @@ import { EmptyState } from "../feedback/EmptyState"
 import { ColumnFilter } from "./ColumnFilter"
 import { ColumnFilterList } from "./ColumnFilterList"
 import type { DataTableColumn, DataTableProps } from "./DataTable"
-import { DataTable } from "./DataTable"
+import { CellPlaceholder, DataTable } from "./DataTable"
 
 interface KeyRow {
   id: string
@@ -163,6 +163,28 @@ export const HeaderActions: Story = {
 /** A spinner in place of the body while the first page loads. */
 export const Loading: Story = {
   args: { rows: [], isLoading: true },
+}
+
+/**
+ * Rows in the table's own shape while the first page loads, for a table whose
+ * row count is known or bounded, so the rows that land replace them in place.
+ * A lane taller than a line passes its own `placeholder`.
+ */
+export const LoadingRows: Story = {
+  args: {
+    rows: [],
+    isLoading: true,
+    loadingRows: 3,
+    columns: [
+      ...COLUMNS.slice(0, 1),
+      {
+        id: "status",
+        header: "Status",
+        cell: (row) => row.status,
+        placeholder: <CellPlaceholder barClassName="w-20" boxClassName="h-6" />,
+      },
+    ],
+  },
 }
 
 /**

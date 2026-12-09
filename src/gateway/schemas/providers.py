@@ -16,12 +16,13 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal, Self
 
-from pydantic import AwareDatetime, ValidationInfo, field_validator, model_validator
+from pydantic import AwareDatetime, ValidationInfo, computed_field, field_validator, model_validator
 from sqlmodel import Field, SQLModel
 
 from gateway.core.link_urls import normalize_link_url
+from gateway.core.private_inference import private_route
 from gateway.core.settings.inference import country_codes, data_location, data_locations
-from gateway.models.money import as_float
+from gateway.models.money import USDRate, as_float
 from gateway.models.pricing import HostedPriceSource, ModelPricing, PriceSource
 from gateway.models.provider_keys import OrgProviderKey
 from gateway.models.providers import (
@@ -815,6 +816,9 @@ class HostedProviderPublic(SQLModel):
     nobody declared it. ``regions`` lists the regions it serves from, in the
     order they are tried, and is empty for a provider that serves from its own
     connection alone. ``models`` counts its offered models, on the list only.
+    ``private_inference`` is true for a provider Otari serves only through its
+    relay, to a client that encrypts for an attested enclave; it follows from the
+    implementation and the name the relay serves, and nothing sets it.
     """
 
     id: uuid.UUID | None = None
@@ -839,6 +843,11 @@ class HostedProviderPublic(SQLModel):
     models: HostedProviderModelSummary | None = None
     created_at: datetime | None = None
     updated_at: datetime | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def private_inference(self) -> bool:
+        return private_route(self.provider, self.name) is not None
 
     @classmethod
     def from_row(
@@ -1067,10 +1076,10 @@ class HostedModelCreateRequest(SQLModel):
     }
 
     model: str = Field(min_length=1, max_length=255)
-    input_price_per_million: float | None = Field(default=None, ge=0)
-    output_price_per_million: float | None = Field(default=None, ge=0)
-    cache_read_price_per_million: float | None = Field(default=None, ge=0)
-    cache_write_price_per_million: float | None = Field(default=None, ge=0)
+    input_price_per_million: USDRate | None = None
+    output_price_per_million: USDRate | None = None
+    cache_read_price_per_million: USDRate | None = None
+    cache_write_price_per_million: USDRate | None = None
     unit: AcceptedPriceUnit | None = None
 
     @model_validator(mode="after")
@@ -1094,10 +1103,10 @@ class HostedModelUpdateRequest(SQLModel):
     # switch, write a zero price as a new version.
     model_config = {"json_schema_extra": {"example": {"enabled": False}}}
 
-    input_price_per_million: float | None = Field(default=None, ge=0)
-    output_price_per_million: float | None = Field(default=None, ge=0)
-    cache_read_price_per_million: float | None = Field(default=None, ge=0)
-    cache_write_price_per_million: float | None = Field(default=None, ge=0)
+    input_price_per_million: USDRate | None = None
+    output_price_per_million: USDRate | None = None
+    cache_read_price_per_million: USDRate | None = None
+    cache_write_price_per_million: USDRate | None = None
     unit: AcceptedPriceUnit | None = None
     enabled: bool | None = None
 

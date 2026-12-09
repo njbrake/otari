@@ -26,12 +26,16 @@ import {
 import { docsSourceHref } from "@/shared/helpers/docs"
 import { formatCount } from "@/shared/helpers/format"
 import { useUrlState, useUrlValue } from "@/shared/helpers/urlState"
-import { useNarrowingWorkspace } from "@/shared/hooks/SelectedWorkspace"
+import {
+  useNarrowingWorkspace,
+  useSelectedWorkspace,
+} from "@/shared/hooks/SelectedWorkspace"
 import { AutomaticFallbacks } from "./AutomaticFallbacks"
 import { CreatePolicyDialog } from "./CreatePolicyDialog"
 import { SentByCell, TriedInOrderCell } from "./PolicyCells"
 import type { Intent } from "./policyDraft"
 import { isEditableInForm, type RoutingRow, rowKeyOf } from "./policyModel"
+import { RoutingTabs } from "./RoutingTabs"
 import { namesSent, trafficForRow } from "./routingTraffic"
 import { useRoutingRows } from "./useRoutingRows"
 
@@ -45,6 +49,7 @@ export function RoutingPage() {
     error,
     isOperator,
     canEdit,
+    isCallerKnown,
     writeWorkspaceId,
   } = useRoutingRows()
   const deletePolicy = useDeleteRoutingPolicy()
@@ -149,7 +154,8 @@ export function RoutingPage() {
         ),
       },
     ]
-    if (!canEdit) return base
+    // Kept while the role is read, like the heading's action.
+    if (!canEdit && isCallerKnown) return base
     base.push({
       id: "actions",
       header: "",
@@ -182,7 +188,7 @@ export function RoutingPage() {
       },
     })
     return base
-  }, [canEdit, openPolicy, names])
+  }, [canEdit, isCallerKnown, openPolicy, names])
 
   // Which of the four delete surfaces a row goes to. Both name the workspace the
   // row lives in; only the deployment-wide pair carries the user scope, which
@@ -219,9 +225,16 @@ export function RoutingPage() {
             >
               Create policy
             </Button>
-          ) : undefined
+          ) : isCallerKnown ? undefined : (
+            // Held until the role is read: below sm the action is a row of
+            // its own, and arriving late would push the table down.
+            <div aria-hidden className="invisible">
+              <Button variant="primary">Create policy</Button>
+            </div>
+          )
         }
       />
+      <RoutingTabs current="/routing" />
       <div className="flex flex-col gap-6">
         {/* The reads only. Every delete on this page reports inside its own
           confirm dialog, which is where the operator is looking. */}
@@ -311,6 +324,9 @@ export function RoutingPage() {
               rows={shownRows}
               getRowKey={rowKeyOf}
               isLoading={isListLoading || isTrafficSettling}
+              // A few rows hold about the room the empty state or a short list
+              // takes, which a one-line spinner did not.
+              loadingRows={3}
               emptyContent={
                 keyFilter
                   ? "This key sent no requests under a policy in the last 30 days."
@@ -386,11 +402,14 @@ function AutomaticFallbacksSection({
 }: {
   apiKeyIds: readonly string[]
 }) {
+  const { isSettled } = useSelectedWorkspace()
   const fallbacks = useAutomaticFallbacks(useNarrowingWorkspace(), apiKeyIds)
   return (
     <AutomaticFallbacks
       fallbacks={fallbacks.data?.models ?? []}
-      isLoading={fallbacks.isLoading}
+      // The query waits for the workspace, and until then has no traffic to
+      // report rather than none.
+      isLoading={fallbacks.isLoading || !isSettled}
       error={fallbacks.error}
     />
   )
