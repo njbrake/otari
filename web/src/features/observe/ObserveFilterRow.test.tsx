@@ -1,16 +1,18 @@
 import { useLocation } from "@tanstack/react-router"
-import { screen, waitFor } from "@testing-library/react"
+import { cleanup, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { localMidnightIso } from "@/shared/helpers/timeRange"
 import { entry, mockApi, renderPage } from "@/tests/activity"
+import { organizationMember } from "@/tests/fixtures"
 import { pickOption, selectTrigger } from "@/tests/select"
 import { ObserveFilterRow } from "./ObserveFilterRow"
 import type { ObserveView } from "./observeSearch"
 
 afterEach(() => {
   vi.restoreAllMocks()
+  localStorage.clear()
 })
 
 function UrlProbe() {
@@ -114,6 +116,45 @@ describe("ObserveFilterRow time range", () => {
     expect(urlParams().has("page")).toBe(false)
   })
 
+  it("remembers a preset picked on either view, the default included", async () => {
+    const user = userEvent.setup()
+    mockApi({ rows: [entry()] })
+    await renderBar("requests")
+    await pickOption(user, "Time range", "7d")
+    expect(localStorage.getItem("otari.observe.range")).toBe("7d")
+    await pickOption(user, "Time range", "24h")
+    expect(localStorage.getItem("otari.observe.range")).toBe("24h")
+    cleanup()
+
+    await renderBar("sessions")
+    await pickOption(user, "Time range", "30d")
+    expect(localStorage.getItem("otari.observe.range")).toBe("30d")
+  })
+
+  it("remembers neither a custom window nor Usage's range", async () => {
+    const user = userEvent.setup()
+    mockApi({ rows: [entry()] })
+    await renderBar("requests", "?start_date=2026-01-01T00:00:00Z")
+    await pickOption(user, "Time range", "Custom")
+    cleanup()
+    await renderBar("usage")
+    await pickOption(user, "Time range", "7d")
+
+    expect(localStorage.getItem("otari.observe.range")).toBeNull()
+  })
+
+  it("still switches the range when storage is blocked", async () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError")
+    })
+    const user = userEvent.setup()
+    mockApi({ rows: [entry()] })
+    await renderBar("requests")
+    await pickOption(user, "Time range", "7d")
+
+    await waitFor(() => expect(urlParams().get("range")).toBe("7d"))
+  })
+
   it("offers Today on Usage as the local day so far", async () => {
     const user = userEvent.setup()
     mockApi({ rows: [entry()] })
@@ -130,6 +171,15 @@ describe("ObserveFilterRow time range", () => {
 })
 
 describe("ObserveFilterRow chips", () => {
+  it("keeps a user filter from the URL as a removable chip for one member", async () => {
+    mockApi({ members: [organizationMember()], deploymentOperator: false })
+    await renderBar("sessions", "?user_id=gone-user")
+
+    expect(
+      screen.getByRole("button", { name: /Remove User filter/ }),
+    ).toBeVisible()
+  })
+
   it("shows a chip for every applied filter, each clearing only itself", async () => {
     const user = userEvent.setup()
     mockApi({ rows: [entry()] })

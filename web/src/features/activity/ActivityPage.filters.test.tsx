@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ActivityPage } from "@/features/activity/ActivityPage"
 import { API_ROOT } from "@/shared/api/client"
-import { entry, listCalls, mockApi, renderPage } from "@/tests/activity"
+import { entry, listCalls, mockApi, renderPage, TEAM } from "@/tests/activity"
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -151,7 +151,7 @@ describe("ActivityPage column filters", () => {
     new URLSearchParams(document.querySelector("output")?.textContent ?? "")
 
   it("puts a funnel on each column that shows a shared filter", async () => {
-    mockApi({ rows: [entry()] })
+    mockApi({ rows: [entry()], members: TEAM })
     renderRequests()
     await screen.findByText("gpt-4o")
 

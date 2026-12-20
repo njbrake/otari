@@ -13,6 +13,7 @@ import type {
   LogGroupOrder,
   SummaryDimension,
   UsageBucket,
+  UsageCost,
   UsageCount,
   UsageEntry,
   UsageFilters,
@@ -117,38 +118,13 @@ const sortParams = (params: URLSearchParams, sort: UsageSort) => {
   return params
 }
 
-// One page of usage-log rows for the Activity viewer, newest first.
-// Which of the two usage surfaces this caller may read.
-//
-// `/usage` is deployment-wide and refuses anyone who does not operate the
-// deployment; `/organizations/me/usage` serves the same rows narrowed to the
-// caller's own organization, and to the workspaces they belong to within it
-// (otari#837). Both answer identical shapes, so every hook below differs only in
-// the prefix it asks.
-//
-// Read off the organization context rather than `useDeploymentAdminAccess`,
-// because the shell reads that context on every page anyway, so on all but the
-// first paint the answer is already cached and no request goes to the wrong
-// surface. `ready` covers the paint where it is not: an operator sent briefly to
-// the scoped route would read their own organization's subset and quietly
-// understate every total on screen, so the hooks wait rather than guess.
-//
-// **An errored context is ready, not still waiting.** Treating a failure as
-// perpetual loading disables every usage hook for the session: the pages then
-// issue no request at all and state that a gateway serving traffic has none.
-// A failure takes the deployment-wide surface, as every operator gate does
-// (`useDeploymentOperator`): the server refuses `/usage` to a non-operator, so
-// the cost is a refusal the page reports, never a cross-tenant read.
-//
-// The base is part of every query key it feeds, so two callers on one browser
-// can never read each other's cached rows.
-//
-// `"organization"` pins the narrow surface regardless of who is asking. It
-// exists for the organization-wide reads (otari-ai#1963), whose question is
-// "this organization", so for an operator the caller-derived scope would answer
-// a different one: `/usage` reads every tenant on the deployment, and a page
-// titled with the organization would silently overstate it. A pinned base needs
-// no context answer to be known, so it is ready on first paint.
+// `/usage` is operator-only; `/organizations/me/usage` is narrowed to the
+// caller's organization and workspaces. Hooks wait for the context, or an
+// operator would briefly read the narrow surface and understate totals; an
+// errored context takes the wide one, which the server refuses a non-operator.
+// The base is in every query key, so two callers never share cached rows.
+// `"organization"` pins the narrow surface, where `/usage` would count every
+// tenant.
 export type UsageScope = "caller" | "organization"
 
 export function useUsageScope(scope: UsageScope = "caller"): {
@@ -388,6 +364,7 @@ export function useUnpricedUsage(
         priced: false,
         start_date: isoAgo(windowSeconds),
       })
+      params.set("include_series", "false")
       params.set("bucket", "hour")
       params.append("dimensions", "model")
       return apiFetch<UsageSummary>(
@@ -435,25 +412,34 @@ export function useRequestGroups(groupIds: readonly string[]) {
 
 // ---------- usage analytics summary ----------
 
-// Pass this as `dimensions` to read only `totals` / `series`. Named rather than a
-// bare `[]` at each call site so it is clear the omission is deliberate.
 export const NO_BREAKDOWNS: SummaryDimension[] = []
 
-// Aggregated spend/tokens/requests over a window. Shares the activity
-// filter serialization and adds the time-series bucket. `enabled` lets a caller
-// skip the request (e.g. the previous-period query when the range is unbounded,
-// so there is nothing to compare against). staleTime is longer than the live
-// Activity log's: an aggregate over days moves slowly and need not refetch on
-// every focus.
-//
-// `dimensions` names the breakdowns to compute. Each one costs the server a
-// separate GROUP BY over the window, and several callers here read only `totals`
-// or `series` (tiles, timeline context, the previous-period comparison), so they
-// pass `[]` and skip all of them. Omitting the argument keeps the server default
-// (every breakdown).
-//
-// `includeP95` adds the totals' 95th-percentile latency, which costs the server a
-// sort of the window's latencies, so only the request log's totals ask for it.
+export function useOrganizationUsageCost(
+  filters: Pick<
+    UsageFilters,
+    "start_date" | "end_date" | "workspace_id" | "user_id"
+  >,
+  enabled: boolean,
+) {
+  const scope = useUsageScope("organization")
+  return useQuery({
+    queryKey: [USAGE, "cost", scope.base, filters],
+    meta: workspaceMeta(filters.workspace_id),
+    queryFn: ({ signal }) =>
+      apiFetch<UsageCost>(`${scope.base}/cost?${usageParams(filters)}`, {
+        signal: heavyReadSignal(signal),
+      }),
+    enabled: enabled && scope.isReady,
+    staleTime: 30_000,
+    placeholderData: keepPreviousData,
+    ...HEAVY_READ,
+  })
+}
+
+// `dimensions` names the breakdowns to compute, each a separate GROUP BY over the
+// window, so a caller that reads none passes `NO_BREAKDOWNS`; omitted, the server
+// computes every one. `includeP95` sorts the window's latencies and
+// `includeSeries` runs its own query, so only a caller that draws them asks.
 export function useUsageSummary(
   filters: UsageFilters,
   bucket: UsageBucket,
@@ -461,10 +447,12 @@ export function useUsageSummary(
   enabled = true,
   usageScope: UsageScope = "caller",
   {
+    includeSeries = false,
     includeP95 = false,
     p95By,
     rank,
   }: {
+    includeSeries?: boolean
     includeP95?: boolean
     /** Reads each group's p95 in this one breakdown, from the rows. */
     p95By?: BreakdownDimension
@@ -485,6 +473,7 @@ export function useUsageSummary(
       filters,
       bucket,
       dimensions ?? "all",
+      includeSeries,
       ...(includeP95 ? ["p95"] : []),
       ...(p95By ? [`p95:${p95By}`] : []),
       ...(ranked ? [`rank:${ranked.by}:${ranked.order}`] : []),
@@ -492,6 +481,7 @@ export function useUsageSummary(
     meta: workspaceMeta(filters.workspace_id),
     queryFn: ({ signal }) => {
       const params = usageParams(filters)
+      if (!includeSeries) params.set("include_series", "false")
       params.set("bucket", bucket)
       if (includeP95) params.set("include_p95", "true")
       if (p95By) params.set("p95_by", p95By)
@@ -680,6 +670,7 @@ export function useRefusalsSince(
           start_date: start,
           status_code: "403",
           bucket: "day",
+          include_series: "false",
           dimensions: "user",
           ...(workspaceId ? { workspace_id: workspaceId } : {}),
           ...(userId ? { user_id: userId } : {}),
@@ -722,6 +713,7 @@ export function useWorkspaceSpendSummaries(
             start_date: start,
             ...(end ? { end_date: end } : {}),
             bucket: "day",
+            include_series: "false",
             dimensions: "model",
           })}`,
           { signal: heavyReadSignal(signal) },
@@ -837,6 +829,7 @@ export function useModelSummariesBy(
             start_date: start,
             ...(end ? { end_date: end } : {}),
             bucket: "day",
+            include_series: "false",
             dimensions: "model",
             [param]: value ?? "",
             ...(workspaceId ? { workspace_id: workspaceId } : {}),

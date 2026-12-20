@@ -70,6 +70,7 @@ export function MonthBudget({
     NO_BREAKDOWNS,
     isEnabled,
     "organization",
+    { includeSeries: true },
   )
   // Another month's answer stands in while this one loads; it is not this
   // month's, so the chart waits rather than draw it under this month's name.

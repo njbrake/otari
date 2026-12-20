@@ -16,7 +16,7 @@ import type {
 import { API_ROOT } from "@/shared/api/client"
 import { SelectedWorkspaceProvider } from "@/shared/hooks/SelectedWorkspace"
 import { DeploymentProvider } from "@/shared/hooks/useDeployment"
-import { bootstrap } from "@/tests/fixtures"
+import { bootstrap, organizationMember } from "@/tests/fixtures"
 import { withRouter } from "@/tests/router"
 
 export function entry(overrides: Partial<UsageEntry> = {}): UsageEntry {
@@ -92,6 +92,17 @@ export interface FetchCall {
   body: string | undefined
 }
 
+/** A roster of two, so a page offers what tells people apart. */
+export const TEAM = [
+  organizationMember(),
+  organizationMember({
+    organization_member_id: "22222222-2222-2222-2222-222222222223",
+    user_id: "44444444-4444-4444-4444-444444444444",
+    attribution_user_id: "44444444-4444-4444-4444-444444444444",
+    full_name: "Second",
+  }),
+]
+
 export function mockApi(
   opts: {
     rows?: UsageEntry[]
@@ -105,6 +116,8 @@ export function mockApi(
     // The caller's organization role; the default is the owner the operator is.
     role?: string
     members?: OrganizationMember[]
+    // The signed-in person's identity id, which the context's `caller` carries.
+    callerId?: string
     // The trace explorer's reads: one page of sessions, and the one that opens.
     traces?: TraceSummary[]
     traceDetail?: TraceDetail
@@ -443,7 +456,14 @@ export function mockApi(
       }
       if (url.includes(`${API_ROOT}/organizations/me/members`)) {
         const members = opts.members ?? []
-        return jsonResponse({ data: members, total: members.length })
+        const asked = new URL(url, "http://localhost").searchParams
+        const limit = Number(asked.get("limit") ?? members.length)
+        const skip = Number(asked.get("skip") ?? 0)
+        return jsonResponse({
+          data: members.slice(skip, skip + limit),
+          count: members.length,
+          total: members.length,
+        })
       }
       if (url.endsWith(`${API_ROOT}/organizations/me`)) {
         return jsonResponse({
@@ -458,16 +478,16 @@ export function mockApi(
             created_at: new Date().toISOString(),
             updated_at: null,
           },
+          ...(opts.callerId ? { caller: { user_id: opts.callerId } } : {}),
           deployment_operator: opts.deploymentOperator ?? true,
           provider_key_encryption_available: true,
-          workspace_memberships: opts.workspace
+          workspaces: opts.workspace
             ? [
                 {
                   workspace_id: opts.workspace,
                   name: "Production",
-                  workspace_name: "Production",
                   role: "owner",
-                  status: "active",
+                  inherited: false,
                 },
               ]
             : [],

@@ -264,6 +264,8 @@ def _scopes(workspace_id: uuid.UUID) -> list[UsageScope]:
         UsageScope(workspaces=None),
         UsageScope(workspaces=[workspace_id]),
         UsageScope(workspaces=[workspace_id], api_key_id="k1"),
+        UsageScope(workspaces=[workspace_id], reader_id="u1"),
+        UsageScope(workspaces=[workspace_id], reader_id="u1", managed_workspaces=frozenset([workspace_id])),
         UsageScope(workspaces=[]),
     ]
 
@@ -391,19 +393,6 @@ async def _assert_parity(
             )
 
 
-async def _offering_parity(rollups: _Reader, rows: _Reader, workspace_id: uuid.UUID) -> None:
-    offerings = [("openai/gpt-4o", "openai", "gpt-4o"), ("anthropic/claude-sonnet", "anthropic", "claude-sonnet")]
-
-    async def traffic(reader: _Reader) -> list[Any]:
-        async with reader.uow:
-            found = await reader.repo.offering_traffic(
-                UsageScope(workspaces=[workspace_id]), since=_BASE + timedelta(hours=3, minutes=20), offerings=offerings
-            )
-        return sorted(found, key=lambda t: (t.provider or "", t.model))
-
-    assert await traffic(rollups) == await traffic(rows)
-
-
 async def _marked(async_db: AsyncSession) -> int:
     return int((await async_db.execute(select(func.count()).select_from(UsageRollupDirtyHour))).scalar_one())
 
@@ -430,7 +419,6 @@ async def test_rollups_answer_as_the_rows_do(
     assert built[1] == 900
     assert built[0] < 900, "an hour's rows that share every key should share one rollup row"
     await _assert_parity(rollups, rows, rng, workspace_id, stride=3)
-    await _offering_parity(rollups, rows, workspace_id)
 
     # Writes after the build mark their hours, and a read takes those from the rows.
     test_db.add_all(_rows(rng, workspace_id, 60))
@@ -444,7 +432,6 @@ async def test_rollups_answer_as_the_rows_do(
     test_db.commit()
     assert 0 < await _marked(async_db)
     await _assert_parity(rollups, rows, rng, workspace_id, stride=6)
-    await _offering_parity(rollups, rows, workspace_id)
 
     await _refresh_all(async_db)
     await async_db.commit()

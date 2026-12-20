@@ -101,10 +101,16 @@ export const OBSERVE_TABLE_LAYOUTS: Record<
   },
 }
 
-/** A tab's table layout, kept for the signed-in person. */
-export function useObserveTableLayout(view: LayoutView) {
+const USER_HIDDEN: readonly string[] = ["user"]
+
+/**
+ * A tab's table layout, kept for the signed-in person. `showUser` is whether
+ * the User column is worth drawing (`useShowUserColumn`); a saved layout
+ * decides that column for itself.
+ */
+export function useObserveTableLayout(view: LayoutView, showUser: boolean) {
   const { key, columns } = OBSERVE_TABLE_LAYOUTS[view]
-  return useTableLayout(key, columns)
+  return useTableLayout(key, columns, showUser ? undefined : USER_HIDDEN)
 }
 
 /**

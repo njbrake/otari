@@ -36,6 +36,7 @@ import { useUsers } from "@/shared/api/users"
 import { formatRelative } from "@/shared/helpers/format"
 import { useUrlState } from "@/shared/helpers/urlState"
 import { useDebounced } from "@/shared/hooks/useDebounced"
+import { useToast } from "@/shared/hooks/useToast"
 
 import {
   accountLabel,
@@ -109,6 +110,7 @@ export function DeploymentAccountsPage() {
   const search = useDebounced(url.get("q").trim().slice(0, MAX_SEARCH_LENGTH))
   const accounts = useDeploymentUsers({ page, pageSize, search }, isGranted)
   const update = useUpdateDeploymentUser()
+  const toast = useToast()
   const isBootstrapOperator = useIsBootstrapOperator().data === true
   const [deactivating, setDeactivating] = useState<DeploymentUser>()
   const [handingTo, setHandingTo] = useState<DeploymentUser>()
@@ -249,12 +251,31 @@ export function DeploymentAccountsPage() {
                     ? `Remove operator access from ${accountLabel(account)}${blocked ? ` (${blocked})` : ""}`
                     : `Grant operator access to ${accountLabel(account)}`
                 }
-                onPress={() =>
-                  update.mutate({
-                    id: account.id,
-                    body: { is_superuser: !account.is_superuser },
-                  })
-                }
+                onPress={() => {
+                  const { id } = account
+                  if (account.is_superuser) {
+                    const label = accountLabel(account)
+                    // The call's own promise: a toast's Undo would otherwise
+                    // take over the `onSuccess` of a call still in flight.
+                    update
+                      .mutateAsync({ id, body: { is_superuser: false } })
+                      .then(() =>
+                        toast.show({
+                          title: "Operator access removed",
+                          description: label,
+                          actionLabel: "Undo",
+                          onAction: () =>
+                            update.mutate({
+                              id,
+                              body: { is_superuser: true },
+                            }),
+                        }),
+                      )
+                      .catch(() => {})
+                    return
+                  }
+                  update.mutate({ id, body: { is_superuser: true } })
+                }}
               />
               <RowAction
                 // The same strike the roster's Block wears, because it is
@@ -288,7 +309,7 @@ export function DeploymentAccountsPage() {
         },
       },
     ],
-    [update, isBootstrapOperator, activeOrganizationId, billed],
+    [update, toast, isBootstrapOperator, activeOrganizationId, billed],
   )
 
   if (access.isLoading) {
@@ -398,10 +419,21 @@ export function DeploymentAccountsPage() {
         error={update.error}
         onConfirm={() => {
           if (deactivating) {
-            update.mutate(
-              { id: deactivating.id, body: { is_active: false } },
-              { onSuccess: () => setDeactivating(undefined) },
-            )
+            const { id } = deactivating
+            const label = accountLabel(deactivating)
+            update
+              .mutateAsync({ id, body: { is_active: false } })
+              .then(() => {
+                setDeactivating(undefined)
+                toast.show({
+                  title: "Account deactivated",
+                  description: label,
+                  actionLabel: "Undo",
+                  onAction: () =>
+                    update.mutate({ id, body: { is_active: true } }),
+                })
+              })
+              .catch(() => {})
           }
         }}
       />

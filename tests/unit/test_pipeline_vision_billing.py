@@ -33,7 +33,7 @@ from gateway.log_config import logger as gateway_logger
 from gateway.models.pricing import ModelPricing
 from gateway.ports.model_provider_port import ModelProviderPort
 from gateway.services import pricing_service
-from gateway.services.budgets import ReservationHandle, estimate_tokens
+from gateway.services.budgets import KeyRefusalHint, ReservationHandle, estimate_tokens
 from gateway.services.catalog import ModelLimits
 from gateway.services.pricing_service import ResolvedPricing
 from gateway.services.routing import CompiledPlan
@@ -41,6 +41,7 @@ from gateway.services.tools import WorkspaceCodeExecutionPolicies
 from gateway.types.attempt import Attempt
 from gateway.types.key_scope import KeyScopeSet
 from gateway.types.normalization_target import NormalizationTarget
+from gateway.types.session_principal import SessionPrincipal
 
 _VISION_USAGE = CompletionUsage(prompt_tokens=200, completion_tokens=50, total_tokens=250)
 # The describe model's rate, chosen so the call's 200 prompt and 50 output tokens cost exactly a cent.
@@ -77,6 +78,7 @@ class _Recorder:
                 is_service_key=False,
                 workspace_id=uuid.uuid4(),
                 scopes=KeyScopeSet.unscoped(is_service_key=False),
+                metadata_=None,
             ), False
 
         async def fake_find_pricing(*args: Any, **kwargs: Any) -> None:
@@ -170,6 +172,7 @@ async def _resolve(
     normalize: Any = _normalize_with_vision,
     db: Any = None,
     log_writer: Any = None,
+    session_principal: SessionPrincipal | None = None,
 ) -> pipeline.RequestContext:
     app = SimpleNamespace(
         state=SimpleNamespace(
@@ -202,6 +205,7 @@ async def _resolve(
         code_execution_policies=cast(WorkspaceCodeExecutionPolicies, object()),
         model_provider=cast(ModelProviderPort, object()),
         normalize_messages=normalize,
+        session_principal=session_principal,
         declared=pipeline.DeclaredTools(
             guardrails=None,
             guardrail_targets=tuple,
@@ -261,6 +265,20 @@ async def test_vision_side_call_billed_on_successful_setup(monkeypatch: pytest.M
 
 
 @pytest.mark.asyncio
+async def test_a_sessions_describe_call_is_billed_in_the_sessions_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder = _Recorder()
+    recorder.install(monkeypatch, topup_status=None)
+    workspace_id = uuid.uuid4()
+    principal = SessionPrincipal(user_id="user-1", workspace_id=workspace_id, allowed_models=None)
+
+    await _resolve(_config(), session_principal=principal)
+
+    (logged,) = recorder.usage_logged
+    assert logged["api_key_id"] is None
+    assert logged.get("workspace_id") == workspace_id
+
+
+@pytest.mark.asyncio
 async def test_reservation_uses_the_resolved_provider_for_pricing(monkeypatch: pytest.MonkeyPatch) -> None:
     recorder = _Recorder()
     recorder.install(monkeypatch, topup_status=None)
@@ -285,6 +303,8 @@ async def test_reservation_uses_the_resolved_provider_for_pricing(monkeypatch: p
         # hand, so it is the one that passes the deployment's own reservation TTL
         # rather than letting the ledger fall back to its module default.
         "reservation_ttl_sec": 900,
+        # Neither a CLI key nor a deployment that knows its dashboard address.
+        "key_refusal_hint": KeyRefusalHint(cli_key=False, dashboard_url=None),
         # The token hold, built from the same prompt size and output bound the
         # dollar estimate is priced from, so the two describe one request.
         "estimated_tokens": estimate_tokens(

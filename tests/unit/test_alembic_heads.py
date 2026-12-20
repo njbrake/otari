@@ -52,3 +52,13 @@ def test_a_head_is_described_with_its_file_and_parent() -> None:
     assert head in described
     assert "down_revision=" in described
     assert described.strip().endswith(".py")
+
+
+def test_the_fork_keeps_its_own_id_for_the_usage_index_and_renames_upstreams_vector_store_revision() -> None:
+    """Both were ``b8e2d4f6a1c3``. The fork's ran in production first, so a database there would skip the tables."""
+    versions = _REPO_ROOT / "alembic" / "versions"
+
+    assert [path.name for path in versions.glob("b8e2d4f6a1c3_*.py")] == [
+        "b8e2d4f6a1c3_usage_logs_user_workspace_index.py"
+    ]
+    assert 'revision: str = "c4f8a2d6e1b9"' in (versions / "c4f8a2d6e1b9_add_vector_stores.py").read_text()

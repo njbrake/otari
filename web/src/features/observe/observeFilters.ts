@@ -7,8 +7,9 @@ import {
   STATUS_OPTIONS,
 } from "@/features/activity/activityModel"
 import { useMemberAttributionLabels } from "@/features/organization/attribution"
+import { useIsUserColumnShown, useTeamUsers } from "@/features/users/teamUsers"
 import { userDisplay } from "@/features/users/userDisplay"
-import { useUsageValueGroups } from "@/shared/api/usage"
+import { useUsageScope, useUsageValueGroups } from "@/shared/api/usage"
 import {
   formatLatency,
   formatTokensCompact,
@@ -184,6 +185,9 @@ const listOrNone = (values: string[]) =>
 export function useObserveFilterState(view: ObserveView) {
   const url = useUrlState(URL_DEFAULTS)
   const { scope, userIds: users, isResolved, clearMine } = useObserveScope()
+  const isUserColumnShown = useIsUserColumnShown()
+  const { isTeam } = useTeamUsers()
+  const { isDeploymentWide } = useUsageScope()
   const status = url.get("status")
   const patch = url.patch
   return {
@@ -197,6 +201,9 @@ export function useObserveFilterState(view: ObserveView) {
     isMine: scope === "mine",
     isResolved,
     clearMine,
+    /** Whether telling users apart is worth a filter; never under Mine. */
+    offersUsers:
+      scope !== "mine" && (isDeploymentWide || isTeam || isUserColumnShown),
   }
 }
 

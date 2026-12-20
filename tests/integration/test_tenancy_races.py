@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from fastapi import BackgroundTasks
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
@@ -29,7 +29,7 @@ from gateway.adapters.api_key_format_adapter import DefaultApiKeyFormatAdapter
 from gateway.adapters.identity_provider_adapter import DeploymentIdentityProviderAdapter
 from gateway.adapters.signup_address_adapter import NullSignupAddressAdapter
 from gateway.adapters.signup_invite_adapter import NullSignupInviteAdapter
-from gateway.api.deps import get_api_key_service, get_user_access
+from gateway.api.deps import get_api_key_service, get_membership_listener, get_user_access
 from gateway.api.deps.saved_views import get_saved_view_account_listener
 from gateway.api.deps.usage_and_telemetry import get_usage_service
 from gateway.api.routes.scoped_budgets import create_scoped_budget
@@ -41,6 +41,7 @@ from gateway.exceptions.budget_exceptions import OrganizationScopeNotFoundError
 from gateway.exceptions.identity_exceptions import (
     CurrentPasswordIncorrectError,
     EmailAlreadyInUseError,
+    FirstPasswordNotAcceptedError,
     OAuthAccountSignsInAnotherWayError,
     ResetTokenInvalidError,
     VerificationTokenInvalidError,
@@ -51,6 +52,7 @@ from gateway.exceptions.organizations_exceptions import (
     InvitationAlreadyUsedError,
     InvitationClosedError,
     InvitationPasswordNotAcceptedError,
+    InvitedMembershipNeedsAcceptanceError,
     LastWorkspaceError,
     MembershipUpdateError,
     NotAuthorizedError,
@@ -88,6 +90,10 @@ from gateway.repositories.api_keys import ApiKeyRepositories
 from gateway.repositories.budgets import BudgetRepositories, EndUserRepository
 from gateway.repositories.identity import IdentityRepositories
 from gateway.repositories.organizations import OrganizationRepositories, WorkspaceMemberActivationRepository
+from gateway.repositories.organizations.organization_invitation_repository import (
+    NewInvitation,
+    OrganizationInvitationRepository,
+)
 from gateway.repositories.tenancy import (
     InvitationRepository,
     OrganizationMemberRepository,
@@ -97,6 +103,7 @@ from gateway.repositories.tenancy import (
     WorkspaceRepository,
 )
 from gateway.repositories.users_repository import lock_live_users
+from gateway.repositories.vector_stores import VectorStoreRepositories
 from gateway.schemas.budgets import (
     CreateScopedBudgetRequest,
     OrganizationBudgetCreate,
@@ -113,7 +120,7 @@ from gateway.services.password_service import (
     verify_absent_password_async,
     verify_password_async,
 )
-from gateway.services.tenancy import OrganizationService, WorkspaceService, user_service
+from gateway.services.tenancy import OrganizationService, WorkspaceService, organization_service, user_service
 from gateway.services.tenancy.authorization import WorkspaceAccess
 from gateway.services.tenancy.organization_service import SignupRegistration
 from gateway.services.tenancy.provisioning_service import (
@@ -128,6 +135,7 @@ from gateway.services.tenancy.workspace_activation_service import (
 )
 from gateway.services.traces import TraceService
 from gateway.services.usage_and_telemetry import HeavyUsageReads
+from gateway.services.vector_stores import VectorStoreCreators
 
 from .tenancy_helpers import (
     NO_BLOCKED_ADDRESSES,
@@ -546,7 +554,6 @@ async def test_concurrent_demotions_cannot_strip_the_last_owner(
                 organization_member_id=target_membership_id,
                 request=ActiveOrganizationMemberUpdateRequest(role="member"),
                 sso_enforcement=NO_SSO_ENFORCEMENT,
-                open_signup=False,
             )
 
         return attempt
@@ -573,6 +580,82 @@ async def test_concurrent_demotions_cannot_strip_the_last_owner(
     refused = [outcome for outcome in outcomes if isinstance(outcome, MembershipUpdateError | NotAuthorizedError)]
     assert len(refused) == 1
     assert await OrganizationMemberRepository(async_db).count_active_owners(organization.id) == 1
+
+
+async def test_a_restore_sees_an_invitation_that_arrives_while_it_waits(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Restoring a suspended member must not run on the status it read before the lock.
+
+    The membership here was never invited, which counts as its holder's own act
+    and leaves the restore allowed. Reinviting the address revives the same
+    membership as ``invited`` with a fresh link, and deciding on the earlier read
+    would write ``active`` over that, cancelling the new invitation and losing the
+    workspaces it offers.
+    """
+    organization, owner = await _seed_owner(async_db)
+    organization_id, owner_id = organization.id, owner.id
+    member = await _seed_member(async_db, organization, email="grace@example.com", status="suspended")
+    membership = await OrganizationMemberRepository(async_db).get_by_organization_and_user(organization_id, member.id)
+    assert membership is not None
+    membership_id = membership.id
+    reached_lock, resume = asyncio.Event(), asyncio.Event()
+    original_lock = OrganizationRepository.lock
+
+    async def restore(db: AsyncSession) -> object:
+        actor = await UserRepository(db).get(owner_id)
+        assert actor is not None
+        return await OrganizationService(db, **membership_writes(db)).restore_active_organization_member_for_user(
+            user=actor,
+            organization_member_id=membership_id,
+            sso_enforcement=NO_SSO_ENFORCEMENT,
+        )
+
+    async def reinvite(db: AsyncSession) -> object:
+        actor = await UserRepository(db).get(owner_id)
+        assert actor is not None
+        return await OrganizationService(db, **membership_writes(db)).invite_active_organization_member_for_user(
+            user=actor,
+            request=InviteOrganizationMemberRequest(email="grace@example.com"),
+            config=GatewayConfig(),
+            mail_limit=NO_MAIL_LIMIT,
+            blocked_addresses=NO_BLOCKED_ADDRESSES,
+        )
+
+    async with sessions() as delayed:
+
+        async def hold_before_lock(repository: OrganizationRepository, organization_id: uuid.UUID) -> None:
+            if repository.db is delayed:
+                reached_lock.set()
+                async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                    await resume.wait()
+            await original_lock(repository, organization_id)
+
+        monkeypatch.setattr(OrganizationRepository, "lock", hold_before_lock)
+        pending_restore = asyncio.create_task(restore(delayed))
+        try:
+            async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                await reached_lock.wait()
+            async with sessions() as inviter:
+                await reinvite(inviter)
+            resume.set()
+            with pytest.raises(InvitedMembershipNeedsAcceptanceError):
+                await pending_restore
+        finally:
+            # Reached unfinished only when the body raised, and that failure is the one to report.
+            resume.set()
+            if not pending_restore.done():
+                pending_restore.cancel()
+                with contextlib.suppress(BaseException):
+                    await pending_restore
+
+    async_db.expire_all()
+    reread = await OrganizationMemberRepository(async_db).get(membership_id)
+    assert reread is not None
+    assert reread.status == "invited"
+    assert len(await InvitationRepository(async_db).get_pending_by_organization_members([membership_id])) == 1
 
 
 @pytest.mark.parametrize("stale_snapshot", [False, True], ids=["fresh-read", "concurrent-promotion"])
@@ -615,7 +698,6 @@ async def test_a_role_update_uses_the_membership_committed_before_its_lock(
             organization_member_id=membership_id,
             request=ActiveOrganizationMemberUpdateRequest(role=role),
             sso_enforcement=NO_SSO_ENFORCEMENT,
-            open_signup=False,
         )
 
     async with sessions() as delayed:
@@ -669,19 +751,21 @@ async def test_a_role_update_uses_the_membership_committed_before_its_lock(
     ("actor_role", "revocation", "change"),
     [
         ("owner", {"role": "member"}, {"role": "owner"}),
-        ("owner", {"status": "suspended"}, {"role": "owner"}),
+        # None is a removal rather than a role change: taking a membership out of
+        # force is its own act now, and it takes the same organization lock.
+        ("owner", None, {"role": "owner"}),
         ("admin", {"role": "member"}, {"role": "admin"}),
-        ("admin", {"role": "viewer"}, {"status": "suspended"}),
+        ("admin", {"role": "viewer"}, None),
     ],
-    ids=["demoted-owner", "suspended-owner", "demoted-admin", "admin-made-viewer"],
+    ids=["demoted-owner", "removed-owner", "demoted-admin", "admin-removes-target"],
 )
 async def test_a_member_update_is_refused_once_its_actor_stops_managing_before_the_lock(
     async_db: AsyncSession,
     sessions: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
     actor_role: OrganizationMemberRole,
-    revocation: dict[str, str],
-    change: dict[str, str],
+    revocation: dict[str, str] | None,
+    change: dict[str, str] | None,
 ) -> None:
     """A manager who loses the role while their update waits must not act on the authority they held."""
     organization, owner = await _seed_owner(async_db)
@@ -700,15 +784,20 @@ async def test_a_member_update_is_refused_once_its_actor_stops_managing_before_t
     actor_read, resume = asyncio.Event(), asyncio.Event()
     original_lock = OrganizationRepository.lock
 
-    async def update(db: AsyncSession, by: uuid.UUID, membership_id: uuid.UUID, data: dict[str, str]) -> object:
+    async def change_membership(
+        db: AsyncSession, by: uuid.UUID, membership_id: uuid.UUID, data: dict[str, str] | None
+    ) -> object:
         user = await UserRepository(db).get(by)
         assert user is not None
-        return await OrganizationService(db, **membership_writes(db)).update_active_organization_member_for_user(
+        service = OrganizationService(db, **membership_writes(db))
+        if data is None:
+            await service.remove_active_organization_member_for_user(user=user, organization_member_id=membership_id)
+            return None
+        return await service.update_active_organization_member_for_user(
             user=user,
             organization_member_id=membership_id,
             request=ActiveOrganizationMemberUpdateRequest.model_validate(data),
             sso_enforcement=NO_SSO_ENFORCEMENT,
-            open_signup=False,
         )
 
     async with sessions() as delayed:
@@ -721,12 +810,12 @@ async def test_a_member_update_is_refused_once_its_actor_stops_managing_before_t
             await original_lock(repository, organization_id)
 
         monkeypatch.setattr(OrganizationRepository, "lock", hold_before_lock)
-        pending = asyncio.create_task(update(delayed, actor_id, target_membership_id, change))
+        pending = asyncio.create_task(change_membership(delayed, actor_id, target_membership_id, change))
         try:
             async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
                 await actor_read.wait()
             async with sessions() as revoker:
-                await update(revoker, owner_id, actor_membership_id, revocation)
+                await change_membership(revoker, owner_id, actor_membership_id, revocation)
             resume.set()
             with pytest.raises(NotAuthorizedError):
                 await pending
@@ -1230,6 +1319,9 @@ class _PausingListener:
 
     async def member_lost_workspaces(self, user_id: uuid.UUID, workspace_ids: Sequence[uuid.UUID]) -> None:
         await self._inner.member_lost_workspaces(user_id, workspace_ids)
+
+    async def account_deleted(self, member_ids: Sequence[uuid.UUID]) -> None:
+        await self._inner.account_deleted(member_ids)
 
 
 def _pausing(session: AsyncSession, let_the_writer_run: Callable[[], Awaitable[None]]) -> MembershipWrites:
@@ -1791,16 +1883,17 @@ async def test_a_signup_racing_a_password_accept_never_overwrites_the_winner(
         assert membership.status == "active"
 
 
-async def test_a_password_accept_waits_for_a_signup_hashing_under_its_locks(
+async def test_an_accept_claims_an_address_a_signup_is_still_hashing_for(
     async_db: AsyncSession,
     sessions: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The ordering the race above hits only sometimes: the signup holds its locks while it hashes.
+    """An accept that lands while a signup is still hashing claims the address first.
 
-    The accept writes the identity and then the membership. A signup that locked
-    the membership before the identity held what the accept needed next while
-    waiting on what the accept already held, and PostgreSQL aborted one of them.
+    A signup hashes before it opens the transaction that locks the identity, so an accept
+    arriving mid-hash is not held off. The accept carries a link the mailbox received and the
+    signup carries no proof of the address, so the accept is the right winner. Neither side
+    deadlocks, because the slow work sits outside both transactions.
     """
     _, owner = await _seed_owner(async_db)
     owner_row = await UserRepository(async_db).get(owner.id)
@@ -1857,21 +1950,34 @@ async def test_a_password_accept_waits_for_a_signup_hashing_under_its_locks(
     await asyncio.wait_for(hashing.wait(), timeout=_CHECKPOINT_TIMEOUT)
     accepting = asyncio.create_task(accept())
     try:
-        blocked, _ = await asyncio.wait({accepting}, timeout=_WRITER_WINDOW)
-        assert not blocked, "the accept must wait on the identity the signup holds"
+        settled, _ = await asyncio.wait({accepting}, timeout=_WRITER_WINDOW)
+        assert settled, "a signup that is only hashing must hold no lock the accept needs"
     finally:
         may_finish.set()
     signed_up, accepted = await signing_up, await accepting
 
-    assert isinstance(signed_up, User), signed_up
-    assert isinstance(accepted, InvitationPasswordNotAcceptedError), accepted
+    assert not isinstance(accepted, Exception), accepted
+    assert signed_up is None, signed_up
+    async_db.expire_all()
+    membership = await OrganizationMemberRepository(async_db).get(invited.organization_member_id)
+    assert membership is not None
+    assert membership.status == "active"
+    row = await UserRepository(async_db).get(membership.user_id)
+    assert row is not None and row.hashed_password is not None
+    assert row.email_verified_at is not None
+    assert await verify_password_async("accepted-password", row.hashed_password)
 
 
-async def test_a_revocation_waits_for_the_transaction_a_live_membership_check_admitted(
+async def test_accepting_hashes_the_password_before_it_locks_the_organization(
     async_db: AsyncSession,
     sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A revocation that lands after the check blocks until the checked write commits, rather than slipping between."""
+    """Accepting must not derive a key while it holds the organization's row lock.
+
+    A key derivation is slow by design, and on SQLite that lock is the engine's one write lock, so a
+    derivation under it stops every other writer in the deployment for the length of a derivation.
+    """
     _, owner = await _seed_owner(async_db)
     owner_row = await UserRepository(async_db).get(owner.id)
     assert owner_row is not None
@@ -1879,37 +1985,220 @@ async def test_a_revocation_waits_for_the_transaction_a_live_membership_check_ad
         async_db, **membership_writes(async_db)
     ).invite_active_organization_member_for_user(
         user=owner_row,
-        request=InviteOrganizationMemberRequest(email="juno@example.com"),
-        config=GatewayConfig(),
+        request=InviteOrganizationMemberRequest(email="iris@example.com"),
+        config=GatewayConfig(mail_transport="none"),
         mail_limit=NO_MAIL_LIMIT,
         blocked_addresses=NO_BLOCKED_ADDRESSES,
     )
-    assert invited.invitation_id is not None
+    assert invited.accept_link is not None
+    token = invited.accept_link.split("token=")[1]
+
+    order: list[str] = []
+    take_the_lock = OrganizationRepository.lock
+
+    async def record_the_hash(password: str) -> str:
+        order.append("hash")
+        return await hash_password_async(password)
+
+    async def record_the_lock(self: OrganizationRepository, organization_id: uuid.UUID) -> None:
+        order.append("lock")
+        await take_the_lock(self, organization_id)
+
+    # After the invite, which takes the same lock.
+    monkeypatch.setattr(organization_service, "hash_password_async", record_the_hash)
+    monkeypatch.setattr(OrganizationRepository, "lock", record_the_lock)
+
+    async with sessions() as session:
+        await claim_writes(session)["organizations"].accept_invitation(
+            token, claims=NO_TERMS, blocked_addresses=NO_BLOCKED_ADDRESSES, password="accepted-password"
+        )
+
+    assert "hash" in order, f"accepting derived no key: {order}"
+    assert "lock" in order, f"accepting took no organization lock: {order}"
+    assert order.index("hash") < order.index("lock"), (
+        f"the password was derived while the organization's lock was held: {order}"
+    )
+
+
+async def test_accepting_refuses_a_password_once_enforcement_commits_before_its_lock(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Enforcement committed while the accept derives its key must still refuse the password.
+
+    The accept resolves the organization before the derivation, and a session does not expire an
+    instance another session committed over, so the decision has to read the switch under the lock.
+    """
+    organization, owner = await _seed_owner(async_db)
+    organization_id = organization.id
+    owner_row = await UserRepository(async_db).get(owner.id)
+    assert owner_row is not None
+    invited = await OrganizationService(
+        async_db, **membership_writes(async_db)
+    ).invite_active_organization_member_for_user(
+        user=owner_row,
+        request=InviteOrganizationMemberRequest(email="iris@example.com"),
+        config=GatewayConfig(mail_transport="none"),
+        mail_limit=NO_MAIL_LIMIT,
+        blocked_addresses=NO_BLOCKED_ADDRESSES,
+    )
+    assert invited.accept_link is not None
+    token = invited.accept_link.split("token=")[1]
+    await async_db.commit()
+
+    reached_the_lock, enforced = asyncio.Event(), asyncio.Event()
+    take_the_lock = OrganizationRepository.lock
+
+    async with sessions() as accepting:
+
+        async def hold_before_the_lock(self: OrganizationRepository, organization_id: uuid.UUID) -> None:
+            if self.db is accepting:
+                reached_the_lock.set()
+                async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                    await enforced.wait()
+            await take_the_lock(self, organization_id)
+
+        # After the invite, which takes the same lock.
+        monkeypatch.setattr(OrganizationRepository, "lock", hold_before_the_lock)
+
+        async def accept() -> object:
+            try:
+                return await claim_writes(accepting)["organizations"].accept_invitation(
+                    token, claims=NO_TERMS, blocked_addresses=NO_BLOCKED_ADDRESSES, password="accepted-password"
+                )
+            except Exception as exc:  # noqa: BLE001 - the outcome is the assertion
+                return exc
+
+        pending = asyncio.create_task(accept())
+        try:
+            async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                await reached_the_lock.wait()
+            async with sessions() as enforcer:
+                # Written directly, because turning enforcement on through its own route needs a
+                # connection this race does not.
+                await enforcer.execute(
+                    update(Organization).where(col(Organization.id) == organization_id).values(sso_required=True)
+                )
+                await enforcer.commit()
+        finally:
+            enforced.set()
+        outcome = await pending
+
+    assert isinstance(outcome, InvitationPasswordNotAcceptedError), outcome
+    async_db.expire_all()
     membership = await OrganizationMemberRepository(async_db).get(invited.organization_member_id)
     assert membership is not None
-    invitee_id = membership.user_id
+    invitee = await UserRepository(async_db).get(membership.user_id)
+    assert invitee is not None
+    assert invitee.hashed_password is None
 
-    async def revoke() -> None:
+
+async def test_a_cancellation_waits_for_the_transaction_an_invitation_check_admitted(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """A cancellation after the check blocks until the checked write commits, rather than slipping between."""
+    organization, owner = await _seed_owner(async_db)
+    invitation = await OrganizationInvitationRepository(async_db).add(
+        NewInvitation(
+            created_at=datetime.now(UTC),
+            email="juno@example.com",
+            expires_at=datetime.now(UTC) + timedelta(days=7),
+            invited_by_user_id=owner.id,
+            next_send_at=None,
+            organization_id=organization.id,
+            role="member",
+            token_hash=hash_token(generate_token()),
+            workspace_assignments=[],
+        )
+    )
+    assert invitation is not None
+    await async_db.commit()
+
+    async def cancel() -> None:
         async with sessions() as session:
-            user = await UserRepository(session).get(owner.id)
-            assert user is not None
-            assert invited.invitation_id is not None
-            await OrganizationService(
-                session, **membership_writes(session)
-            ).revoke_organization_member_invitation_for_user(user=user, invitation_id=invited.invitation_id)
+            await OrganizationInvitationRepository(session).delete_in_organization(invitation.id, organization.id)
+            await session.commit()
 
     async with sessions() as checking:
         reader = OrganizationService(checking, membership_listener=None)
-        assert await reader.has_live_membership(invitee_id)
-        revocation = asyncio.create_task(revoke())
-        done, _ = await asyncio.wait({revocation}, timeout=_WRITER_WINDOW)
+        assert await reader.is_invited_anywhere("juno@example.com")
+        cancellation = asyncio.create_task(cancel())
+        done, _ = await asyncio.wait({cancellation}, timeout=_WRITER_WINDOW)
         assert not done
         await checking.commit()
-    await revocation
+    await cancellation
 
     async with sessions() as after:
         reader = OrganizationService(after, membership_listener=None)
-        assert not await reader.has_live_membership(invitee_id)
+        assert not await reader.is_invited_anywhere("juno@example.com")
+
+
+async def test_a_claim_passes_over_an_invitation_another_writer_holds(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """Reading an invite and accepting one both take the invitation before the identity, and a claim the other way.
+
+    So the claim passes over an invitation another writer holds rather than waiting behind it, and the
+    two orders cannot close a cycle. Passing over the only live invitation refuses the claim.
+    """
+    organization, owner = await _seed_owner(async_db)
+    invitee = await UserRepository(async_db).create_local_identity(
+        full_name=None, active_organization_id=organization.id, email="juno@example.com"
+    )
+    invitation = await OrganizationInvitationRepository(async_db).add(
+        NewInvitation(
+            created_at=datetime.now(UTC),
+            email="juno@example.com",
+            expires_at=datetime.now(UTC) + timedelta(days=7),
+            invited_by_user_id=owner.id,
+            next_send_at=None,
+            organization_id=organization.id,
+            role="member",
+            token_hash=hash_token(generate_token()),
+            workspace_assignments=[],
+        )
+    )
+    assert invitation is not None
+    await async_db.commit()
+
+    holds_the_invitation = asyncio.Event()
+    holds_the_identity = asyncio.Event()
+
+    async def invitation_then_identity() -> object:
+        async with sessions() as session:
+            try:
+                assert await OrganizationInvitationRepository(session).lock_live_addressed_to(
+                    "juno@example.com", now=datetime.now(UTC)
+                )
+                holds_the_invitation.set()
+                await asyncio.wait_for(holds_the_identity.wait(), timeout=_WRITER_WINDOW * 10)
+                await UserRepository(session).lock(invitee.id)
+                await session.commit()
+            except Exception as exc:  # noqa: BLE001 - the outcome is the assertion
+                return exc
+            return "committed"
+
+    async def identity_then_invitation() -> object:
+        async with sessions() as session:
+            try:
+                await asyncio.wait_for(holds_the_invitation.wait(), timeout=_WRITER_WINDOW * 10)
+                await UserRepository(session).lock(invitee.id)
+                holds_the_identity.set()
+                answered = await OrganizationService(session, membership_listener=None).is_invited_anywhere(
+                    "juno@example.com"
+                )
+                await session.commit()
+            except Exception as exc:  # noqa: BLE001 - the outcome is the assertion
+                return exc
+            return answered
+
+    first, second = await asyncio.gather(invitation_then_identity(), identity_then_invitation())
+
+    assert first == "committed"
+    assert second is False
 
 
 async def test_concurrent_open_signups_of_one_address_register_one_identity(
@@ -1919,13 +2208,19 @@ async def test_concurrent_open_signups_of_one_address_register_one_identity(
 ) -> None:
     """One signup of an address registers it, and every concurrent loser is refused like any other."""
     _register_together(monkeypatch)
-    refusals = 0
+    derivations = 0
+
+    async def counting_hash(password: str) -> str:
+        nonlocal derivations
+        derivations += 1
+        return await hash_password_async(password)
 
     async def counting_absent_password_check(password: str) -> bool:
-        nonlocal refusals
-        refusals += 1
+        nonlocal derivations
+        derivations += 1
         return await verify_absent_password_async(password)
 
+    monkeypatch.setattr(user_service, "hash_password_async", counting_hash)
     monkeypatch.setattr(user_service, "verify_absent_password_async", counting_absent_password_check)
     config = GatewayConfig(**MAIL_CONFIGURED, public_base_url="https://gw.example.com", open_signup=True)  # type: ignore[arg-type]
     organizations_before = await _organization_count(async_db)
@@ -1951,8 +2246,8 @@ async def test_concurrent_open_signups_of_one_address_register_one_identity(
         registered[0].id
     ]
     assert await _organization_count(async_db) == organizations_before + 1
-    # Each loser answers in about the time a registration takes, like every other refusal.
-    assert refusals == _RACERS - 1
+    # Every racer pays one key derivation, winner and loser alike, so a refusal cannot be timed.
+    assert derivations == _RACERS
 
 
 async def test_concurrent_first_oauth_sign_ins_of_one_address_share_one_identity(
@@ -2289,6 +2584,62 @@ async def test_a_password_change_refuses_a_recovery_that_landed_after_its_proof(
     assert await verify_password_async("the-recovered-password", account.hashed_password or "")
 
 
+async def test_a_provider_sign_in_and_a_first_password_leave_one_kind_either_way_round(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """Whichever of the two commits first, the account comes out with one kind of credential.
+
+    The sign-in refuses an account that holds a password and the password path refuses one that
+    names a provider, so each order is caught by the other's door. The lock is what makes the
+    second read see the first writer: the password path re-reads under it, and the sign-in holds it
+    across its own checks.
+
+    This drives the order the lock alone cannot settle. The sign-in commits inside the window the
+    enforcement check opens, so the password path's own pre-lock read saw no provider, and only the
+    read under the lock can refuse it.
+    """
+    account_id = await _claimable_member(async_db)
+
+    async def sign_in() -> None:
+        """A first provider sign-in, committed in the window the enforcement check opens."""
+        async with sessions() as signing_in:
+            await DeploymentIdentityProviderAdapter(
+                UserRepository(signing_in),
+                OrganizationService(signing_in, **membership_writes(signing_in)),
+                functools.partial(user_service.forget_unproven_access, signing_in),
+                open_signup=False,
+            ).resolve(
+                ProviderIdentity(
+                    provider="google",
+                    subject="ada-subject",
+                    email="ada@example.com",
+                    full_name=None,
+                    email_verified=EmailAssertion.VERIFIED,
+                )
+            )
+            await signing_in.commit()
+
+    async with sessions() as caller:
+        copy = await UserRepository(caller).get(account_id)
+        assert copy is not None
+
+        with pytest.raises(FirstPasswordNotAcceptedError):
+            await set_password(
+                caller,
+                copy,
+                new_password="a-first-password",  # noqa: S106 - the password under test
+                sso_enforcement=_CommittingEnforcement(caller, sign_in),
+                authority=AddressAuthority.SESSION,
+            )
+
+    async_db.expire_all()
+    account = await UserRepository(async_db).get(account_id)
+    assert account is not None
+    assert account.oauth_provider == "google"
+    assert account.hashed_password is None
+
+
 async def test_a_first_password_decides_from_the_account_and_not_from_its_callers_copy(
     async_db: AsyncSession,
     sessions: async_sessionmaker[AsyncSession],
@@ -2447,13 +2798,14 @@ async def test_concurrent_verifications_of_one_token_verify_exactly_once(
     ``VerificationTokenInvalidError`` every other double-use path answers with.
     """
     organization, _ = await _seed_owner(async_db)
+    hashed_password = await hash_password_async("vera-password")
     users = UserRepository(async_db)
     identity = await users.create_local_identity(
         full_name="Vera", active_organization_id=organization.id, email="vera@example.com"
     )
     identity_id = identity.id
     token = generate_token()
-    identity.hashed_password = await hash_password_async("vera-password")
+    identity.hashed_password = hashed_password
     identity.email_verification_token_hash = hash_token(token)
     identity.email_verification_token_expires_at = datetime.now(UTC) + timedelta(hours=1)
     await async_db.commit()
@@ -2902,7 +3254,7 @@ def _account_deletion_on(db: AsyncSession, user_access_type: type[UserAccess] = 
         uow,
         IdentityRepositories.on(uow),
         bootstrap_operator_id=None,
-        organizations=AccountRelease(OrganizationRepositories.on(uow)),
+        organizations=AccountRelease(OrganizationRepositories.on(uow), get_membership_listener(uow)),
         users=user_access_type(OrganizationRepositories.on(uow)),
         keys=get_api_key_service(uow),
         usage=get_usage_service(uow, HeavyUsageReads(GatewayConfig().usage_read_concurrency)),
@@ -2912,6 +3264,7 @@ def _account_deletion_on(db: AsyncSession, user_access_type: type[UserAccess] = 
         telemetry=AsyncMock(spec=TelemetryStoragePort),
         secrets=(),
         private_records=(get_saved_view_account_listener(uow),),
+        created=VectorStoreCreators(VectorStoreRepositories.on(uow)),
     )
 
 
@@ -3486,7 +3839,125 @@ async def test_a_key_write_during_a_membership_change_waits_for_it_and_is_refuse
                     organization_member_id=membership.id,
                     request=ActiveOrganizationMemberUpdateRequest(role="viewer"),
                     sso_enforcement=NO_SSO_ENFORCEMENT,
-                    open_signup=False,
                 )
 
     assert isinstance(await writing, NotAuthorizedError)
+
+
+async def test_restoring_a_membership_already_in_force_holds_no_lock_afterwards(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+) -> None:
+    """The step that writes nothing still ends its transaction, so the next writer is not blocked.
+
+    Every membership write serializes on the organization row, so a restore that returned
+    while still holding that lock would block each of them for as long as the request lived.
+    """
+    organization, owner = await _seed_owner(async_db)
+    member = await _seed_member(async_db, organization, email="ada@example.com")
+    membership = await OrganizationMemberRepository(async_db).get_by_organization_and_user(organization.id, member.id)
+    assert membership is not None
+    owner_row = await UserRepository(async_db).get(owner.id)
+    assert owner_row is not None
+
+    restored = await OrganizationService(
+        async_db, **membership_writes(async_db)
+    ).restore_active_organization_member_for_user(
+        user=owner_row,
+        organization_member_id=membership.id,
+        sso_enforcement=NO_SSO_ENFORCEMENT,
+    )
+    assert restored.status == "active"
+
+    async with sessions() as other:
+        await other.execute(text("SET LOCAL lock_timeout = '2s'"))
+        await other.execute(
+            text("SELECT id FROM organization FOR UPDATE"),
+        )
+
+
+async def test_an_owner_invitation_accepted_mid_demotion_waits_for_it(
+    async_db: AsyncSession,
+    sessions: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An organization admin may change the workspace role of someone whose owner invitation is still
+    pending, but not of an owner. Accepting must wait for a change that already read the invitee as
+    not yet a manager, so the change never commits over someone who became an owner after the check."""
+    organization, owner = await _seed_owner(async_db)
+    organization_id, owner_id = organization.id, owner.id
+    users, members = UserRepository(async_db), OrganizationMemberRepository(async_db)
+    admin = await users.create_local_identity(full_name="Admin", active_organization_id=organization_id)
+    admin_id = admin.id
+    await members.create_membership(organization_id=organization_id, user_id=admin_id, role="admin")
+    invitee = await _seed_member(async_db, organization, email="grace@example.com", status="suspended")
+    invitee_id = invitee.id
+    workspace = await WorkspaceRepository(async_db).create_workspace(
+        name="Platform", organization_id=organization_id, created_by_user_id=owner_id
+    )
+    workspace_id = workspace.id
+    await WorkspaceMemberRepository(async_db).create(workspace_id=workspace_id, user_id=invitee_id, role="member")
+    await async_db.commit()
+    issued = await OrganizationService(
+        async_db, **membership_writes(async_db)
+    ).invite_active_organization_member_for_user(
+        user=owner,
+        request=InviteOrganizationMemberRequest(email="grace@example.com", role="owner"),
+        config=GatewayConfig(),
+        mail_limit=NO_MAIL_LIMIT,
+        blocked_addresses=NO_BLOCKED_ADDRESSES,
+    )
+    assert issued.accept_link is not None
+    token = issued.accept_link.split("token=")[1]
+    checked, resume = asyncio.Event(), asyncio.Event()
+    original_check = WorkspaceService._require_outranks_organization_manager
+
+    async def hold_after_check(service: WorkspaceService, **kwargs: Any) -> None:
+        await original_check(service, **kwargs)
+        checked.set()
+        async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+            await resume.wait()
+
+    monkeypatch.setattr(WorkspaceService, "_require_outranks_organization_manager", hold_after_check)
+
+    async def demote(db: AsyncSession) -> object:
+        actor = await UserRepository(db).get(admin_id)
+        assert actor is not None
+        return await WorkspaceService(db, **membership_writes(db)).update_member_role(
+            user=actor, workspace_id=workspace_id, user_id=invitee_id, role="viewer"
+        )
+
+    async def accept(db: AsyncSession) -> object:
+        return await OrganizationService(db, **membership_writes(db)).accept_invitation(
+            token, claims=NO_TERMS, blocked_addresses=NO_BLOCKED_ADDRESSES
+        )
+
+    async def waiting_on_a_lock() -> bool:
+        async with sessions() as probe:
+            waiting = await probe.execute(
+                text("SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND pid <> pg_backend_pid()")
+            )
+            return bool(waiting.scalar_one())
+
+    async with sessions() as demoter, sessions() as accepter:
+        pending_demotion = asyncio.create_task(demote(demoter))
+        pending_acceptance: asyncio.Task[object] | None = None
+        try:
+            async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                await checked.wait()
+            pending_acceptance = asyncio.create_task(accept(accepter))
+            async with asyncio.timeout(_CHECKPOINT_TIMEOUT):
+                while not pending_acceptance.done() and not await waiting_on_a_lock():
+                    await asyncio.sleep(0.05)
+            assert not pending_acceptance.done(), "the acceptance committed under a demotion that already checked"
+            resume.set()
+            await pending_demotion
+            await pending_acceptance
+        finally:
+            # Reached unfinished only when the body raised, and that failure is the one to report.
+            resume.set()
+            for task in (pending_demotion, pending_acceptance):
+                if task is not None and not task.done():
+                    task.cancel()
+                    with contextlib.suppress(BaseException):
+                        await task

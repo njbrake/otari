@@ -40,3 +40,6 @@ class SavedViewMembershipListener:
     async def member_lost_workspaces(self, user_id: uuid.UUID, workspace_ids: Sequence[uuid.UUID]) -> None:
         """Remove the private views the person saved in these workspaces."""
         await self._views.remove_private_in(user_id, workspace_ids)
+
+    async def account_deleted(self, member_ids: Sequence[uuid.UUID]) -> None:
+        """Nothing: the account listener removes the private views, and the shared ones stay."""

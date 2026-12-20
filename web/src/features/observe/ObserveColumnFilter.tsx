@@ -78,8 +78,10 @@ const SEARCH_SETTLE_MS = 250
 
 /** Whether a section applies to this view and caller. */
 function offered(section: FilterSection, state: ObserveFilterState): boolean {
+  if (section.kind === "empty" && section.field === "user")
+    return state.isRequests && state.offersUsers
   if (section.kind !== "values") return state.isRequests
-  if (section.dimension === "user") return !state.isMine
+  if (section.dimension === "user") return state.offersUsers
   if (
     section.dimension === "provider" ||
     section.dimension === "policy" ||

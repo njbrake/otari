@@ -1,28 +1,27 @@
-"""Persistence for batch jobs: ownership records and idempotent accounting.
-
-The gateway stores one row per created batch (:class:`BatchRecord`). That record
-is the durable anchor the route uses to enforce strict ownership and to bill and
-log a completed batch's usage exactly once. Batches created before this table
-existed carry no record; the route keeps the metadata-anchored fallback for them.
-"""
-
 from __future__ import annotations
 
 import contextlib
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select, update
 
 from gateway.core.database import DATABASE_ERRORS, describe_database_error
 from gateway.log_config import logger
+from gateway.models.api_keys import APIKey
 from gateway.models.inference import BatchRecord
 
 if TYPE_CHECKING:
     import uuid
     from collections.abc import Collection, Iterable, Mapping
     from decimal import Decimal
+    from typing import Any
 
     from sqlalchemy.ext.asyncio import AsyncSession
+
+# Stamped on provider batches at creation so ownership can be checked for a batch with no stored
+# record.
+OWNER_METADATA_KEY = "otari_user_id"
 
 
 async def record_batch(
@@ -40,24 +39,8 @@ async def record_batch(
     estimate: Decimal | None = None,
     deployment_paid: bool,
 ) -> bool:
-    """Persist an ownership record for a newly created batch, returning whether it landed.
-
-    ``data_location`` is where the hosted credential that took the batch
-    declared it keeps data, kept for the usage rows its results write.
-    ``held`` is the hold its creation claimed on its organization's funds
-    under ``hold_id``, ``estimate`` what a deployment-paid batch's lines were estimated to cost,
-    and ``deployment_paid`` whether the deployment paid for its credential,
-    which its settlement charges by.
-
-    Best-effort: the provider has already accepted the batch, so a failure to
-    persist the record must not fail the request. A write that fails is tried
-    once more, unless the first write's commit landed before it raised.
-    Ownership then degrades to the metadata-anchored fallback (the
-    ``otari_user_id`` marker) for that batch.
-
-    ``workspace_id`` anchors which workspace's organization-scoped provider key
-    (otari#643) later lifecycle calls (retrieve/cancel/results) should resolve
-    credentials from, rather than the retriever's own current workspace.
+    """Best-effort since the provider already accepted the batch: a failed write does not fail the
+    request and ownership falls back to the metadata marker.
     """
     for attempt in (1, 2):
         if attempt == 2:
@@ -91,12 +74,10 @@ async def record_batch(
 
 
 async def get_batch_record(db: AsyncSession, batch_id: str) -> BatchRecord | None:
-    """Return the stored record for ``batch_id`` (or None for legacy batches)."""
     return (await db.execute(select(BatchRecord).where(BatchRecord.id == batch_id))).scalar_one_or_none()
 
 
 async def get_batch_records(db: AsyncSession, batch_ids: Iterable[str]) -> dict[str, BatchRecord]:
-    """Return stored records for ``batch_ids`` keyed by id, for list filtering."""
     ids = list(batch_ids)
     if not ids:
         return {}
@@ -147,3 +128,39 @@ class BatchUserMergeListener:
 
     async def merge_committed(self) -> None:
         """Nothing to do once the merge commits."""
+
+
+def owns_batch(metadata: Mapping[str, Any] | None, user_id: str | None) -> bool:
+    """A batch without the ``OWNER_METADATA_KEY`` entry (made before stamping, outside Otari, or on
+    a provider that drops metadata) admits no non-master key.
+    """
+    owner = (metadata or {}).get(OWNER_METADATA_KEY)
+    requester = str(user_id) if user_id else None
+    return owner is not None and owner == requester
+
+
+@dataclass(frozen=True, slots=True)
+class BatchPrincipal:
+    """Captured before a route releases its session: a failed commit rolls back and expires every
+    ORM object, so reading the key afterwards would raise.
+    """
+
+    user_id: str | None
+    workspace_id: uuid.UUID | None
+
+    @classmethod
+    def of(cls, api_key: APIKey | None) -> BatchPrincipal:
+        if api_key is None:
+            return cls(user_id=None, workspace_id=None)
+        return cls(user_id=api_key.user_id, workspace_id=api_key.workspace_id)
+
+
+def record_visible_to(record: BatchRecord, principal: BatchPrincipal) -> bool:
+    """A NULL ``workspace_id`` names no workspace to match, so it admits no key."""
+    if principal.user_id is None:
+        return False
+    return (
+        record.user_id == principal.user_id
+        and record.workspace_id is not None
+        and record.workspace_id == principal.workspace_id
+    )

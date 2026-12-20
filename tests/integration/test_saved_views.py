@@ -331,7 +331,6 @@ async def test_losing_an_organization_role_keeps_shared_views_and_removes_privat
         organization_member_id=membership.id,
         request=ActiveOrganizationMemberUpdateRequest(role="member"),
         sso_enforcement=NO_SSO_ENFORCEMENT,
-        open_signup=False,
     )
 
     assert await _remaining(async_db) == [("Team", admin.id)]

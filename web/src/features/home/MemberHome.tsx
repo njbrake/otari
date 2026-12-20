@@ -56,6 +56,7 @@ import { useMemberAttention } from "@/features/home/useMemberAttention"
 import { useSpendDetail } from "@/features/home/useSpendDetail"
 import { useCanCreateKey } from "@/features/organization/access"
 import { useCurrentOwner } from "@/features/organization/attribution"
+import { ReceiptsBreakdown } from "@/features/receipts/ReceiptsBreakdown"
 import { RouterSavingsTile } from "@/features/routerSavings/RouterSavingsTile"
 import { perWords, wholePct } from "@/features/spend/limits"
 import { paidSplitLine } from "@/features/spend/paidSplit"
@@ -65,6 +66,7 @@ import {
   figureLabel,
   periodFromUrl,
   sessionsSearchFor,
+  usageRange,
   windowOf,
   windowSpan,
   windowWords,
@@ -116,6 +118,7 @@ import {
 import { useUrlState } from "@/shared/helpers/urlState"
 import { useSurfaces } from "@/shared/hooks/useDeployment"
 import { useElementWidth } from "@/shared/hooks/useElementWidth"
+import { rememberPeriod } from "./rememberedPeriod"
 
 const CUTS = (
   [
@@ -126,6 +129,7 @@ const CUTS = (
     "channels",
     "policies",
     "tools",
+    "tasks",
   ] satisfies HomeCut[]
 ).map((one) => HOME_CUTS[one])
 
@@ -173,7 +177,11 @@ export function MemberHome({
   // has none to open or to break spend down by.
   const hasSurface = useSurfaces()
   const hasSessions = hasSurface("traces")
-  const cuts = CUTS.filter((one) => one.value !== "sessions" || hasSessions)
+  const cuts = CUTS.filter(
+    (one) =>
+      (one.value !== "sessions" || hasSessions) &&
+      (one.value !== "tasks" || hasSurface("receipts")),
+  )
   const cut = cuts.find((one) => one.value === get("by")) ?? cuts[0]
   const sort = sortFromUrl(get("sort"), get("order"))
 
@@ -629,6 +637,7 @@ export function MemberHome({
               window={window}
               onPeriod={(next) => {
                 refreshClock()
+                rememberPeriod(next)
                 patch({ period: next, start: "", end: "" })
               }}
               onClearSpan={() => patch({ start: "", end: "" })}
@@ -638,8 +647,6 @@ export function MemberHome({
       />
       {notice}
       <ErrorBanner error={spend.error} />
-      {/* Needs attention (`MemberAttentionBand`) is held back until it reads
-          each row's scope right; only the first-run band shows here. */}
       {isFirstRun && isGuideSettled && !isGuideOffered ? (
         <MemberFirstRun workspace={workspace} canCreateKey={canCreateKey} />
       ) : (
@@ -838,7 +845,7 @@ export function MemberHome({
             onChange={(next) => patch({ by: next })}
             options={cuts}
           />
-          {(isMobile || hasDroppedSort) && cut.value !== "tools" ? (
+          {(isMobile || hasDroppedSort) && cut.dimension ? (
             <BreakdownSortSelect
               sort={sort}
               onSort={(next) => patch(sortToUrl(next))}
@@ -870,6 +877,26 @@ export function MemberHome({
             canOpen={hasSurface("usage")}
             emptyText={nothingYet}
           />
+        ) : cut.value === "tasks" ? (
+          owner.isFailed ? (
+            <ErrorBanner error={owner.error} />
+          ) : !owner.isPending && !me ? (
+            // Settled with no billing id: no session is counted as this person's.
+            <EmptyMessage>
+              Tasks are read for the account your usage is billed to, and yours
+              has none in this organization yet.
+            </EmptyMessage>
+          ) : (
+            <ReceiptsBreakdown
+              filters={{
+                ...usageRange(window),
+                workspace_id: workspaceId || undefined,
+                user_id: me,
+              }}
+              windowWords={words}
+              isEnabled={me !== undefined}
+            />
+          )
         ) : (
           <div ref={measureTable}>
             <TableScrollFrame className="otari-breakdown otari-spend-table flex flex-col gap-2">

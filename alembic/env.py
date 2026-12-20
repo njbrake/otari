@@ -229,7 +229,14 @@ def run_migrations_online() -> None:
     _reject_foreign_history(connectable)
 
     with connectable.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata, include_object=_include_object)
+        # One transaction for the whole chain would hold every lock a revision takes on a busy table
+        # until the last one ends, while the old version still serves requests.
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            include_object=_include_object,
+            transaction_per_migration=True,
+        )
 
         with context.begin_transaction():
             context.run_migrations()

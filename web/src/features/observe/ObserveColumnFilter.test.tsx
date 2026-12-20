@@ -1,8 +1,13 @@
 import { useLocation } from "@tanstack/react-router"
 import { act, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
+import { type ReactNode, useEffect } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import {
+  UserColumnProvider,
+  useUserColumnState,
+} from "@/features/users/UserColumnContext"
 import { API_ROOT } from "@/shared/api/client"
 import {
   entry,
@@ -10,7 +15,9 @@ import {
   mockApi,
   operatorContext,
   renderPage,
+  TEAM,
 } from "@/tests/activity"
+import { organizationMember } from "@/tests/fixtures"
 import { ObserveColumnFilter } from "./ObserveColumnFilter"
 import type { FilterSection } from "./observeFilters"
 import type { ObserveView } from "./observeSearch"
@@ -128,7 +135,11 @@ describe("ObserveColumnFilter values", () => {
   })
 
   it("reads the organization's values for a member", async () => {
-    const { calls } = mockApi({ rows: [entry()], deploymentOperator: false })
+    const { calls } = mockApi({
+      rows: [entry()],
+      deploymentOperator: false,
+      members: TEAM,
+    })
     renderFunnel("requests", "User", values("user"))
     await open("User")
     await waitFor(() => expect(reading(calls, "user")).toBeDefined())
@@ -442,8 +453,10 @@ describe("ObserveColumnFilter thresholds and extras", () => {
     expect(
       within(panel).getByRole("checkbox", { name: "Unpriced only" }),
     ).not.toBeChecked()
+    // By attribute: the open panel hides the funnel, and a hidden button has no
+    // accessible name to find it by.
     expect(
-      screen.getByRole("button", { name: "Filter Cost", hidden: true }),
+      document.querySelector('button[aria-label="Filter Cost"]'),
     ).toHaveClass("text-accent")
   })
 
@@ -507,5 +520,92 @@ describe("ObserveColumnFilter source", () => {
     // Let the answer render before saying nothing did.
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
     expect(within(panel).queryByRole("group", { name: "Source" })).toBeNull()
+  })
+})
+
+function ReportsUserColumn() {
+  const report = useUserColumnState()?.report
+  useEffect(() => report?.(true), [report])
+  return null
+}
+
+describe("ObserveColumnFilter users", () => {
+  const solo = [organizationMember()]
+  const userFunnel = () => screen.queryByRole("button", { name: "Filter User" })
+  // Drawn whatever the roster says, so its arrival marks the page as drawn.
+  const renderUserFunnel = async (search = "", extra: ReactNode = null) => {
+    renderPage(
+      <UserColumnProvider>
+        <ObserveColumnFilter
+          view="sessions"
+          label="User"
+          sections={values("user")}
+        />
+        <ObserveColumnFilter
+          view="sessions"
+          label="Model"
+          sections={values("model")}
+        />
+        {extra}
+      </UserColumnProvider>,
+      `/sessions${search}`,
+    )
+    await screen.findByRole("button", { name: "Filter Model" })
+  }
+
+  it("is left out for one member, without reading the window to decide", async () => {
+    const { calls } = mockApi({ members: solo, deploymentOperator: false })
+    await renderUserFunnel()
+    await waitFor(() =>
+      expect(
+        calls.some((call) => call.url.includes("/organizations/me/members")),
+      ).toBe(true),
+    )
+    expect(userFunnel()).toBeNull()
+    expect(groupReads(calls)).toEqual([])
+  })
+
+  it("is offered for two members", async () => {
+    mockApi({ members: TEAM, deploymentOperator: false })
+    await renderUserFunnel()
+    await waitFor(() => expect(userFunnel()).toBeVisible())
+  })
+
+  it("is offered to a deployment operator alone in their organization", async () => {
+    mockApi({ members: solo, deploymentOperator: true })
+    await renderUserFunnel()
+    await waitFor(() => expect(userFunnel()).toBeVisible())
+  })
+
+  it("is offered when the roster cannot be read", async () => {
+    const { mock } = mockApi({ deploymentOperator: false })
+    const answer = mock.getMockImplementation() as typeof fetch
+    mock.mockImplementation(async (input, init) =>
+      /\/organizations\/me\/members/.test(String(input))
+        ? jsonResponse({ detail: "no" }, 403)
+        : answer(input, init),
+    )
+    await renderUserFunnel()
+    await waitFor(() => expect(userFunnel()).toBeVisible())
+  })
+
+  it("is offered to one member when the table draws a User column", async () => {
+    mockApi({ members: solo, deploymentOperator: false })
+    await renderUserFunnel("", <ReportsUserColumn />)
+    await waitFor(() => expect(userFunnel()).toBeVisible())
+  })
+
+  it("is not drawn under Mine, whoever is on the roster", async () => {
+    const { calls } = mockApi({
+      members: TEAM,
+      callerId: "33333333-3333-3333-3333-333333333333",
+    })
+    await renderUserFunnel("?scope=mine")
+    await waitFor(() =>
+      expect(
+        calls.some((call) => call.url.includes("/organizations/me/members")),
+      ).toBe(true),
+    )
+    expect(userFunnel()).toBeNull()
   })
 })

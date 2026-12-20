@@ -24,8 +24,10 @@ import {
   laidOutColumns,
   useObserveTableLayout,
 } from "@/features/observe/observeTableLayout"
+import { rememberRange } from "@/features/observe/rememberedRange"
 import { useObserveScope } from "@/features/observe/useObserveScope"
 import { useViewWorkspace } from "@/features/observe/viewWorkspace"
+import { useShowUserColumn } from "@/features/users/teamUsers"
 import { useOrganizationContext } from "@/shared/api/organizations"
 import {
   DEFAULT_TRACE_SORT,
@@ -296,7 +298,9 @@ function SessionsPageContent({ embedded }: { embedded: boolean }) {
     (!peekWorkspace || opened.summary.workspace_id === peekWorkspace)
       ? opened
       : undefined
-  if (opened && !openedHere) setOpened(undefined)
+  useEffect(() => {
+    if (opened && !openedHere) setOpened(undefined)
+  }, [opened, openedHere])
   const shown = openedHere ?? detail.data
 
   const points = seriesQuery.data?.points
@@ -335,11 +339,18 @@ function SessionsPageContent({ embedded }: { embedded: boolean }) {
     ? rowsOnPageOf(count.data?.count, page, pageSize)
     : undefined
   const withMarks = anyHarnessMark(rows)
+  const showUser = useShowUserColumn(
+    rows.map((one) => one.user_id),
+    {
+      scope: JSON.stringify([base, range, custom?.start, custom?.end]),
+      isPlaceholder: traces.isPlaceholderData,
+    },
+  )
   // Inside the Overview the shared filters are set from the headers
   // (`OBSERVE_FILTER_COLUMNS`): User, and Levels for the outcome.
   const tableColumns = useMemo(
     () =>
-      columns(peekId, withMarks).map((column) => {
+      columns(peekId, withMarks, !isMobile || showUser).map((column) => {
         const filter = embedded ? funnelFor("sessions", column.id) : undefined
         return filter
           ? {
@@ -348,12 +359,12 @@ function SessionsPageContent({ embedded }: { embedded: boolean }) {
             }
           : column
       }),
-    [peekId, withMarks, embedded],
+    [peekId, withMarks, isMobile, showUser, embedded],
   )
   // On a desk the person's own layout: their widths, without the columns they
-  // hid. The phone's cards keep every field, since nothing there can bring a
-  // hidden one back.
-  const layout = useObserveTableLayout("sessions")
+  // hid. The phone's cards keep every field but a User nobody needs, since
+  // nothing there can bring a hidden one back.
+  const layout = useObserveTableLayout("sessions", showUser)
   const shownColumns = useMemo(
     () =>
       isMobile
@@ -487,6 +498,7 @@ function SessionsPageContent({ embedded }: { embedded: boolean }) {
             }
             onPreset={(preset) => {
               pendingSelection.current = ""
+              rememberRange(preset.key)
               url.patch({
                 range: preset.key,
                 start_date: "",

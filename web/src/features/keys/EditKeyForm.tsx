@@ -9,7 +9,16 @@ import { FormDialog } from "@/design-system/feedback/FormDialog"
 import { Field } from "@/design-system/forms/Field"
 import { useDirtySnapshot } from "@/design-system/forms/useDirtySnapshot"
 import { BudgetExemptToggle } from "@/features/keys/BudgetExemptToggle"
-import { ExpiryFields, toDatetimeLocal } from "@/features/keys/ExpiryFields"
+import {
+  ExpiryFields,
+  expiryToSend,
+  toDatetimeLocal,
+} from "@/features/keys/ExpiryFields"
+import {
+  expiryBoundError,
+  expiryBoundHint,
+  keyExpiryBound,
+} from "@/features/keys/expiryLimit"
 import {
   ceilingLabel,
   draftFor,
@@ -40,6 +49,7 @@ import { useKeyBudgetChoices } from "@/features/spend/keyBudgetChoices"
 import { KeyMcpAccess } from "@/features/tools/KeyMcpAccess"
 import { ToolScopeControl } from "@/features/tools/ToolScopeControl"
 import { useKeysRouting, useUpdateKey } from "@/shared/api/apiKeys"
+import { useKeyLifetimeDays } from "@/shared/api/organizations"
 import { useUsers } from "@/shared/api/users"
 
 /**
@@ -50,6 +60,9 @@ import { useUsers } from "@/shared/api/users"
  * `isDeploymentWide` is the operator's surface, which names any key's owner
  * and may exempt a key from budget; a member's body is the member surface's
  * narrower shape.
+ *
+ * Where the deployment limits how long a key may live, the Expires field says
+ * the latest expiry this key may have and why, and Save waits for one within it.
  */
 export function EditKeyForm({
   isOpen,
@@ -88,6 +101,13 @@ export function EditKeyForm({
   const users = useUsers(isDeploymentWide)
   const [keyName, setKeyName] = useState(apiKey.key_name ?? "")
   const [expiresAt, setExpiresAt] = useState(toDatetimeLocal(apiKey.expires_at))
+  const expiryBound = keyExpiryBound(useKeyLifetimeDays(), apiKey, Date.now())
+  const sentExpiry = expiryToSend(expiresAt, apiKey.expires_at)
+  const expiryError = expiryBoundError(
+    expiryBound,
+    sentExpiry,
+    apiKey.expires_at,
+  )
   const [allowedModels, setAllowedModels] = useState<string[] | undefined>(
     apiKey.allowed_models ?? undefined,
   )
@@ -166,6 +186,7 @@ export function EditKeyForm({
     !scopeValid ||
     !toolScopeValid ||
     !serviceKeyReady ||
+    expiryError !== "" ||
     (budgetChanged && keyBudgetIncomplete(budgetDraft))
   const isSaving = update.isPending || keyBudgets.isApplying
 
@@ -173,7 +194,7 @@ export function EditKeyForm({
     if (isSaving || isBlocked) return
     const shared = {
       key_name: keyName.trim() || null,
-      expires_at: expiresAt ? new Date(expiresAt).toISOString() : null,
+      expires_at: sentExpiry,
       allowed_models: allowedModels ?? null,
       allowed_tools: allowedTools ?? null,
       scopes,
@@ -236,7 +257,14 @@ export function EditKeyForm({
         label="Expires"
         value={expiresAt}
         onChange={setExpiresAt}
-        description="Blank clears the expiry."
+        description={
+          expiryError ? (
+            <span className="text-danger">{expiryError}</span>
+          ) : (
+            expiryBoundHint(expiryBound) || "Blank clears the expiry."
+          )
+        }
+        isRequired={expiryBound.kind === "limit" || expiryBound.kind === "held"}
       />
       {showBudget ? (
         <KeyBudgetField

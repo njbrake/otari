@@ -1,23 +1,9 @@
-"""Settle the batches nobody comes back for.
-
-A batch is charged when someone reads its results, but the provider bills its
-lines whether or not anyone does. This sweep asks the provider about every
-deployment-paid batch that is neither accounted nor ended, least recently
-tried first: a completed one is accounted as a results read would, and a
-failed one ends with its hold. One the provider stopped part way (cancelled or
-expired) is accounted from the lines it finished where the provider returns
-them, and otherwise charged the share of its estimate its finished lines come
-to, nothing when none did, and asked about again when the provider does not
-say or no estimate prices them; once ended, results read later are served but
-never charged. A batch the sweep still cannot settle once it is older than
-``GIVE_UP_AFTER`` ends uncharged and is logged for an operator to reconcile.
-Its hold is not released there: ``GIVE_UP_AFTER`` outlasts the hold, which the
-billing port releases once it lapses (``hold_for_call``).
+"""The provider bills a batch's lines whether or not anyone reads the results; once ended, later
+results reads are served but never charged.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 from datetime import datetime, timedelta
 from decimal import Decimal
@@ -31,7 +17,9 @@ from any_llm.types.batch import Batch, BatchResult, BatchResultError, BatchResul
 from any_llm.types.completion import ChatCompletion
 
 from gateway.api.deps import build_batch_results_service
+from gateway.api.routes._helpers import hold_releaser
 from gateway.api.routes._passthrough import resolve_provider_by_name
+from gateway.api.routes._settlement_sweep import settle_each
 from gateway.api.routes.batches import (
     USAGE_ENDPOINT_RESULTS,
     account_batch_results,
@@ -39,7 +27,7 @@ from gateway.api.routes.batches import (
     funded_by_deployment,
     log_batch_usage,
 )
-from gateway.core.database import DATABASE_ERRORS, describe_database_error, release_session
+from gateway.core.database import release_session
 from gateway.core.metered_pricing import quantize_cost
 from gateway.core.unit_of_work import create_unit_of_work_with_session
 from gateway.log_config import logger
@@ -57,9 +45,7 @@ if TYPE_CHECKING:
     from gateway.core.config import GatewayConfig
     from gateway.models.inference import BatchRecord
 
-# A batch younger than this is left to its creator, who rarely finishes one sooner.
 SETTLE_AFTER = timedelta(minutes=5)
-# Past any outage the sweep could catch up from, and past the batch's hold (``BATCH_HOLD``).
 GIVE_UP_AFTER = timedelta(days=7)
 SWEEP_BATCH = 20
 _STOPPED = frozenset({"cancelled", "expired"})
@@ -68,56 +54,28 @@ _STOPPED = frozenset({"cancelled", "expired"})
 async def sweep_unsettled_batches(
     config: GatewayConfig, container: Container, *, now: datetime, limit: int = SWEEP_BATCH
 ) -> int:
-    """Ask the provider about up to ``limit`` unsettled batches and settle each that is finished.
-
-    Returns how many it looked at that are now accounted or ended. Each is
-    settled on its own transaction, so one that fails is retried on a later
-    sweep, after the batches tried less recently.
-    """
     async with create_unit_of_work_with_session() as (session, uow):
         results = build_batch_results_service(uow, session)
         records = await results.due_for_settlement(created_before=now - SETTLE_AFTER, limit=limit, now=now)
-    finished = 0
-    for record in records:
-        settled = False
-        try:
-            settled = await _settle_one(config, container, record)
-        except asyncio.CancelledError:
-            raise
-        except DATABASE_ERRORS as exc:
-            logger.warning("Could not settle batch %s: %s", record.id, describe_database_error(exc))
-        except Exception as exc:
-            logger.warning("Could not settle batch %s on %s (%s)", record.id, record.provider, type(exc).__name__)
-        if not settled and record.created_at < now - GIVE_UP_AFTER:
-            settled = await _give_up(record)
-        finished += settled
-    return finished
+    return await settle_each(
+        records,
+        noun="batch",
+        settle=lambda record: _settle_one(config, container, record),
+        end_uncharged=_end_uncharged,
+        now=now,
+        give_up_after=GIVE_UP_AFTER,
+    )
 
 
-async def _give_up(record: BatchRecord) -> bool:
-    """End a batch the sweep could not settle in ``GIVE_UP_AFTER``, uncharged; True once it is ended."""
-    try:
-        async with create_unit_of_work_with_session() as (session, uow):
-            ended = await build_batch_results_service(uow, session).end(record.id, release_hold=None)
-    except DATABASE_ERRORS as exc:
-        logger.warning("Could not end batch %s: %s", record.id, describe_database_error(exc))
-        return False
-    if ended:
-        logger.error(
-            "Batch %s on %s could not be settled within %s; it ends uncharged. Reconcile it upstream.",
-            record.id,
-            record.provider,
-            GIVE_UP_AFTER,
-        )
-    return ended
+async def _end_uncharged(record: BatchRecord) -> bool:
+    async with create_unit_of_work_with_session() as (session, uow):
+        return await build_batch_results_service(uow, session).end(record.id, release_hold=None)
 
 
 async def _settle_one(config: GatewayConfig, container: Container, record: BatchRecord) -> bool:
-    """Ask about one batch and settle it as a results read would; True once it is accounted or ended."""
     async with create_unit_of_work_with_session() as (session, uow):
         results = build_batch_results_service(uow, session)
         if record.workspace_id is None:
-            # Its workspace was deleted: nothing names an organization to charge.
             ended = await results.end(record.id, release_hold=None)
             if ended:
                 logger.error("Batch %s ends uncharged: its workspace was deleted. Reconcile it upstream.", record.id)
@@ -137,9 +95,7 @@ async def _settle_one(config: GatewayConfig, container: Container, record: Batch
         batch = await aretrieve_batch(provider, record.id, **kwargs)
         billing = container.resolve(BillingPort, session)
 
-        async def release_hold(held: Decimal, hold_id: str) -> None:
-            if organization_id is not None:
-                await billing.release_hold(organization_id=organization_id, amount=held, hold_id=hold_id)
+        release_hold = hold_releaser(billing, organization_id)
 
         result: BatchResult | None
         if batch.status in _STOPPED:
@@ -148,12 +104,10 @@ async def _settle_one(config: GatewayConfig, container: Container, record: Batch
             except BatchNotCompleteError:
                 result = await _finished_lines(provider, batch, kwargs)
             if result is None:
-                # No results to account, so the estimate stands in for the lines the provider finished.
                 stopped = None
                 if deployment_paid and organization_id is not None:
                     amount = _finished_share(record.estimate, batch.request_counts)
                     if amount is None:
-                        # Unpriced finished lines, or no word on whether any finished: asked again until the give-up.
                         return False
                     stopped = StoppedBatchCharge(
                         charge=deferred_charge(
@@ -213,13 +167,6 @@ async def _settle_one(config: GatewayConfig, container: Container, record: Batch
 
 
 def _finished_share(estimate: Decimal | None, counts: BatchRequestCounts | None) -> Decimal | None:
-    """The part of ``estimate`` the batch's finished lines come to; None when that cannot be told.
-
-    Which lines finished is unknown without their results, so each is charged
-    the batch's average line estimate rather than its own. Counts that say no
-    line finished come to nothing. None when the provider gives no counts, or
-    lines finished on a batch recorded with no estimate.
-    """
     if counts is None:
         return None
     if not counts.total or not counts.completed:
@@ -230,11 +177,8 @@ def _finished_share(estimate: Decimal | None, counts: BatchRequestCounts | None)
 
 
 async def _finished_lines(provider: LLMProvider, batch: Batch, kwargs: dict[str, Any]) -> BatchResult | None:
-    """The lines a stopped batch finished, read from its output file; None where the provider keeps none to read.
-
-    any-llm reads results only once a batch completes, while an OpenAI-shaped
-    provider keeps the lines a cancelled or expired batch finished in its
-    output file, which any-llm's file API downloads.
+    """any-llm reads results only once a batch completes, so a stopped batch's finished lines are
+    read from its output file.
     """
     implementation = AnyLLM.get_provider_class(provider)
     if (
@@ -255,7 +199,6 @@ async def _finished_lines(provider: LLMProvider, batch: Batch, kwargs: dict[str,
 
 
 def _result_line(entry: dict[str, Any]) -> BatchResultItem:
-    """One line of an OpenAI batch output file, read as any-llm reads a completed batch's."""
     item = BatchResultItem(custom_id=entry["custom_id"])
     response = entry.get("response")
     if response and response.get("status_code") == 200:

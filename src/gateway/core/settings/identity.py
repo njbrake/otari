@@ -1,5 +1,3 @@
-"""Settings for identity: how a person signs in, and who their account belongs to."""
-
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -19,6 +17,14 @@ class OAuthAppConfig(BaseModel):
         default_factory=lambda: list(DEFAULT_KEY_SCOPES),
         min_length=1,
         description="The scopes of each key the app is issued. An app key is never a service key.",
+    )
+    accept_client_user: bool = Field(
+        default=False,
+        description=(
+            "Issue each of the app's keys with reject_user_mismatch off, for an app that hands its "
+            "key to clients which name a user of their own on every request, as coding agents do. "
+            "Spend stays bound to the key's own user either way."
+        ),
     )
 
     @field_validator("redirect_uris")

@@ -9,33 +9,11 @@ import { buildManifest } from "../../pwaManifest"
 // jsdom environment reports as an http URL. Same reason as src/routes.test.ts.
 const WEB = process.cwd()
 
-/**
- * Every path under `root`, with the probe directory skipped and the walk
- * retried once.
- *
- * Nine sweeps in this file read the source tree, and `architecture.test.ts`
- * plants a throwaway module under `src/<layer>/__boundary_probe__/` for the
- * length of one assertion and removes it again. Vitest runs the two files in
- * parallel, so without this a sweep either reads the probe and reports it as an
- * offender, or recurses into a directory that vanished mid-walk and throws
- * instead of yielding a short list. Both are intermittent, which is the worst
- * kind of red.
- *
- * `overlaySeams.test.ts` and `shared/telemetry/overlayTelemetry.test.ts` each
- * already carry their own version of this; that they had to is what says it
- * belongs in one place per file that sweeps. Separators are normalized here
- * too, since every call site wanted that anyway.
- */
+/** Every path under `root`, with separators normalized. */
 function walk(root: string): string[] {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return readdirSync(root, { recursive: true })
-        .map((name) => String(name).replaceAll("\\", "/"))
-        .filter((name) => !name.split("/").includes("__boundary_probe__"))
-    } catch (error) {
-      if (attempt > 0) throw error
-    }
-  }
+  return readdirSync(root, { recursive: true }).map((name) =>
+    String(name).replaceAll("\\", "/"),
+  )
 }
 /**
  * The foundation as the application loads it, which is two files: `globals.css`
@@ -735,6 +713,7 @@ describe("a table is a region, not a card", () => {
     "otari-offered-models-table",
     "otari-provider-keys-table",
     "otari-providers-table",
+    "otari-receipt-detail",
     "otari-routing-table",
     "otari-sessions-table",
     "otari-workspaces-table",
@@ -964,11 +943,6 @@ describe("semantic tokens only", () => {
   })
 })
 
-// A bare heading is not unstyled: the `@layer base` rule in globals.css hands
-// `h1`-`h6` the display face, so a heading that skips the type scale renders in
-// Mozilla Headline at whatever size its hand-rolled classes say. otari#810
-// migrated 35 sites and still left six behind (otari-ai#1933), which is what a
-// rule without a test does.
 describe("headings wear a type role", () => {
   const SRC = join(WEB, "src")
   const sources = walk(SRC).filter(
@@ -1440,14 +1414,13 @@ describe("the phone viewport's touch-target floor", () => {
     )
   })
 
-  it("raises every HeroUI button to 44px below the shell's mobile boundary", () => {
-    // `[data-slot="button"]` is HeroUI's Button and nothing else, and 767px is
-    // AppShell's own MOBILE_QUERY, so the rule turns on exactly where the
-    // sidebar becomes a drawer.
-    // `a.button` is a router `Link` dressed as one, which carries the class but
-    // not the slot.
+  it("raises every HeroUI button and button-styled element to 44px below the shell's mobile boundary", () => {
+    // `[data-slot="button"]` is HeroUI's Button and `.button` is the class
+    // `buttonVariants()` gives a link or trigger drawn as one, so the floor
+    // reaches both; 767px is AppShell's own MOBILE_QUERY, so the rule turns on
+    // exactly where the sidebar becomes a drawer.
     expect(CSS).toMatch(
-      /@media \(max-width: 767px\) \{\s*\[data-slot="button"\],\s*a\.button \{\s*min-height: 2\.75rem;\s*min-width: 2\.75rem;/,
+      /@media \(max-width: 767px\) \{\s*\[data-slot="button"\],\s*\.button \{\s*min-height: 2\.75rem;\s*min-width: 2\.75rem;/,
     )
   })
 
@@ -1456,7 +1429,7 @@ describe("the phone viewport's touch-target floor", () => {
   })
 
   it("takes the toolbar's dense field height back off at the same boundary", () => {
-    // The floor above is keyed on `[data-slot="button"]`, which a native
+    // The floor above is keyed on button classes, which a native
     // `input[type="search"]` and a HeroUI select trigger are not, so the
     // toolbar's own 32px rule would otherwise outlive it on the phone layout.
     // Asserted as a pair: the dense height exists, and it is undone at 767px.
@@ -1479,8 +1452,8 @@ describe("the phone viewport's touch-target floor", () => {
   })
 
   // Every dense field, not just the one a review happened to notice. Three
-  // places pin a non-button control to 32px, and a floor keyed on
-  // `[data-slot="button"]` reaches none of them.
+  // places pin a non-button control to 32px, and a floor keyed on buttons
+  // reaches none of them.
   it("raises the pager's own fields with its buttons on a coarse pointer", () => {
     expect(CSS).toMatch(
       /@media \(pointer: coarse\)[\s\S]*?\.otari-pagination \{\s*--field-height: 2.75rem;/,
@@ -1852,17 +1825,8 @@ describe("the rail's band controls keep their own lane", () => {
   })
 })
 
-// Every prop of every design-system component is passed by some story.
-//
-// The catalog's claim is that it shows a component's variants and options, and
-// an optional prop is the one thing that can quietly fall outside it: `tsc` is
-// happy, the smoke run renders every story clean, and the story simply never
-// mentions the prop. #970 hit that three times in one rebase (`bounded`, and
-// `docsHref` on two components), each found by reading rather than by a check.
-//
-// Coverage is measured across the WHOLE catalog rather than per file. `Field`'s
-// `isInvalid` is exercised by `FieldMessages.stories.tsx`, which is the right
-// place for it, and a per-file rule would call that a gap.
+// Measured across the whole catalog, not per file: `Field`'s `isInvalid` is
+// exercised by `FieldMessages.stories.tsx`.
 describe("the catalog shows every prop", () => {
   const DS = join(WEB, "src", "design-system")
 

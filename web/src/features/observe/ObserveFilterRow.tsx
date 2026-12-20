@@ -16,6 +16,7 @@ import {
   STATUS_OPTIONS,
   TOOL_OPTIONS,
 } from "@/features/activity/activityModel"
+import { useIsUserColumnShown } from "@/features/users/teamUsers"
 import { providerDisplayName } from "@/shared/helpers/providers"
 import { findPreset, localMidnightIso } from "@/shared/helpers/timeRange"
 import { ObserveFilterSheet } from "./ObserveFilterSheet"
@@ -38,13 +39,14 @@ import {
   OBSERVE_TABLE_LAYOUTS,
   useObserveTableLayout,
 } from "./observeTableLayout"
+import { rememberRange } from "./rememberedRange"
 
 const isLayoutView = (view: ObserveView): view is LayoutView =>
   Object.hasOwn(OBSERVE_TABLE_LAYOUTS, view)
 
 /** The Columns control for a tab's table: which columns it shows, and a reset of its layout. */
 function ObserveColumnsControl({ view }: { view: LayoutView }) {
-  const layout = useObserveTableLayout(view)
+  const layout = useObserveTableLayout(view, useIsUserColumnShown())
   return (
     <ColumnPicker
       columns={OBSERVE_TABLE_LAYOUTS[view].columns}
@@ -173,6 +175,7 @@ export function ObserveFilterRow({
   ]
   const pickRange = (value: string) => {
     if (value === CUSTOM) return
+    if (view !== "usage") rememberRange(value)
     patch(
       value === TODAY
         ? { range: "", start_date: localMidnightIso(), end_date: "" }

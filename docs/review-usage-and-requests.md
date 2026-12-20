@@ -71,7 +71,8 @@ budget has counted, the same figure as the sidebar. Point at a day, or focus the
 read it.
 
 **Where it went** then breaks the window's spend down by **People**,
-**API keys**, **Models**, **Providers**, **Sessions** (the session label agent
+**API keys**, **Models**, **Providers**, **Tasks** (what each Git branch cost,
+see [See what each branch cost](receipts.md)), **Sessions** (the session label agent
 traffic carries; offered where the deployment records sessions), **Channels**
 (**API**, **Imported** or **Playground**), **Routing policies** (**Direct** for
 the requests that named a model), **Workspaces** (offered when there is more
@@ -135,7 +136,7 @@ attention** lists their own refused and failed requests of the last 24 hours
 and their own keys that expire within the week, and **Recent failures** lists
 their own failed requests.
 **Where it went** breaks their spend down by **API keys**, **Models**,
-**Providers**, **Sessions**, **Channels**, **Routing policies** or **Tools**,
+**Providers**, **Tasks** (each of their Git branches), **Sessions**, **Channels**, **Routing policies** or **Tools**,
 with the same columns, sorting and chart, and each row ends with **Sessions**,
 or **Requests** where Sessions cannot filter on it, which opens what it ran. **Month against the
 budget** reads their own charged spend, against the workspace's limit for each
@@ -305,8 +306,18 @@ or device.
 **Status** narrows Requests, and Sessions for errors and successes. Exclusions,
 **Provider**, tool, source, pricing, routing and thresholds narrow Requests only, so they stay behind
 when you switch to Sessions. On Requests, dragging across the chart narrows the
-range. Both views show everyone's requests in the workspace; pick yourself in
-the **User** column's filter to see only yours.
+range.
+
+Both views and their filters follow your role in each workspace. As a member or
+viewer, you see only your own requests and sessions. As a workspace owner or
+admin, you see everyone's in that workspace. Organization owners and admins see
+them across the organization. For example, if you manage Engineering and belong
+to Design as a member, **All workspaces** shows everyone's requests in
+Engineering and only yours in Design.
+
+**People** lists the workspace roster. The same rules apply to spend, tokens,
+models, sessions and refusals. **Private** means you cannot see that person's
+usage in the selected workspace.
 
 ### Saved views
 
