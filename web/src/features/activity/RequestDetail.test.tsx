@@ -343,14 +343,16 @@ describe("RequestDetail", () => {
     // Pricing a model is a deployment-wide write, so offering the button to a
     // tenant would be offering a refusal; the sentence is still theirs to read.
     mockApi()
-    renderPage(<RequestDetail entry={entry({ cost: null })} />)
+    renderPage(
+      <RequestDetail entry={entry({ cost: null, deployment_paid: false })} />,
+    )
     await flushRouter()
 
     expect(
       screen.queryByRole("button", { name: "Price this model" }),
     ).not.toBeInTheDocument()
     expect(
-      screen.getByText(/A deployment operator sets one/),
+      screen.getByText(/Check your provider bill for charges/),
     ).toBeInTheDocument()
   })
 
@@ -594,9 +596,7 @@ describe("RequestDetail", () => {
     expect(screen.getByText("Channel").parentElement).toHaveTextContent(
       "Playground or master key",
     )
-    expect(screen.getByText("Billed").parentElement).toHaveTextContent(
-      "$0.0123",
-    )
+    expect(screen.getByText("Billed").parentElement).toHaveTextContent("$0.012")
     expect(screen.getByText("Budget").parentElement).toHaveTextContent(
       "Counts toward budgets",
     )
@@ -717,7 +717,7 @@ describe("RequestDetail", () => {
     await flushRouter()
 
     expect(screen.getByText("Includes").parentElement).toHaveTextContent(
-      "$0.03 model · $0.02 tools",
+      "$0.030 model · $0.020 tools",
     )
   })
 

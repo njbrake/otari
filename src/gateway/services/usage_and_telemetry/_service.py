@@ -52,9 +52,11 @@ from gateway.schemas.usage_and_telemetry import (
     UsageTotals,
     UsageValueGroups,
     ValueGroupBy,
+    read_routing_plan,
 )
 from gateway.services.api_keys import ApiKeyService
 from gateway.services.organizations import UserAccess
+from gateway.services.pricing import routing_outcome
 from gateway.services.traces import SessionRef
 from gateway.services.usage_and_telemetry._model_groups import grouped_models
 from gateway.services.usage_and_telemetry._read_gate import HeavyUsageReads
@@ -522,14 +524,19 @@ class UsageService:
             names = await self._keys.key_names(
                 {row.api_key_id for row in rows if row.api_key_id is not None}, workspace_ids=None
             )
-        return [
-            UsageEntry.from_model(
-                row,
-                user_alias=aliases.get(row.user_id) if row.user_id is not None else None,
-                api_key_name=names.get(row.api_key_id) if row.api_key_id is not None else None,
+        entries = []
+        for row in rows:
+            plan = read_routing_plan(row.routing_plan)
+            entries.append(
+                UsageEntry.from_model(
+                    row,
+                    plan=plan,
+                    outcome=routing_outcome(row, plan),
+                    user_alias=aliases.get(row.user_id) if row.user_id is not None else None,
+                    api_key_name=names.get(row.api_key_id) if row.api_key_id is not None else None,
+                )
             )
-            for row in rows
-        ]
+        return entries
 
     async def count(
         self,
@@ -612,7 +619,7 @@ class UsageService:
         ``rank_order`` pick which groups each breakdown keeps before its fold and
         list them in that order; ``p95`` reads every group's latency to rank them.
         """
-        start, end = resolve_window(filters.start_date, filters.end_date)
+        start, end = _utc_window(filters.start_date, filters.end_date)
         filters = replace(filters, start_date=start, end_date=end)
         # ``none`` is dropped rather than rejected: it exists only so a caller can send
         # an empty selection, and it never contributes a dimension of its own.
@@ -706,7 +713,7 @@ class UsageService:
         label contains ``search`` are read from the domains that own the labels,
         and each value listed is labeled the same way.
         """
-        start, end = resolve_window(filters.start_date, filters.end_date)
+        start, end = _utc_window(filters.start_date, filters.end_date)
         filters = replace(filters, start_date=start, end_date=end)
         term = (search or "").strip() or None
         async with self._heavy_read():
@@ -747,7 +754,7 @@ class UsageService:
         limit: int,
     ) -> UsageLogGroups:
         """A page of the request log grouped by one column over a bounded window, each user and key named."""
-        start, end = resolve_window(filters.start_date, filters.end_date)
+        start, end = _utc_window(filters.start_date, filters.end_date)
         filters = replace(filters, start_date=start, end_date=end)
         async with self._heavy_read():
             filters = await self._searched(filters, scope)
@@ -780,7 +787,7 @@ class UsageService:
         The points are sparse, so it is the bucket grid that is bounded: an hourly
         bucket over the widest window would otherwise be ~8.8k buckets for each group.
         """
-        start, end = resolve_window(filters.start_date, filters.end_date)
+        start, end = _utc_window(filters.start_date, filters.end_date)
         filters = replace(filters, start_date=start, end_date=end)
         step = timedelta(hours=1) if bucket == "hour" else timedelta(days=1)
         if (end - start) / step > MAX_SERIES_POINTS:
@@ -873,7 +880,7 @@ def list_window(filters: UsageFilters, *, sort: UsageSort) -> UsageFilters:
     """
     if sort == "timestamp" and not is_substring_search(filters.refine.q):
         return filters
-    start, end = resolve_window(filters.start_date, filters.end_date)
+    start, end = _utc_window(filters.start_date, filters.end_date)
     return replace(filters, start_date=start, end_date=end)
 
 

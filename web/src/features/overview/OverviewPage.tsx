@@ -9,6 +9,7 @@ import { EmptyState } from "@/design-system/feedback/EmptyState"
 import { PageLoading } from "@/design-system/feedback/PageLoading"
 import { useIsMobile } from "@/design-system/hooks/useIsMobile"
 import { PageIntro } from "@/design-system/layout/PageIntro"
+import { PageStack } from "@/design-system/layout/PageStack"
 import { FilterSelect } from "@/design-system/navigation/FilterSelect"
 import {
   carrySearch,
@@ -77,7 +78,7 @@ function NoOrganizationOverview() {
   const [creatingCount, setCreatingCount] = useState(0)
 
   return (
-    <div className="flex flex-col">
+    <PageStack>
       <PageIntro title="Activity" />
       <EmptyState
         title="You're not a member of an organization yet"
@@ -99,7 +100,7 @@ function NoOrganizationOverview() {
           onClose={() => setCreating(false)}
         />
       ) : null}
-    </div>
+    </PageStack>
   )
 }
 
@@ -207,7 +208,7 @@ function SessionsLayout() {
 
   return (
     <UserColumnProvider>
-      <div className="flex flex-col">
+      <PageStack>
         <PageIntro
           title="Traces"
           action={
@@ -218,23 +219,27 @@ function SessionsLayout() {
             ) : undefined
           }
         />
-        <div inert={isCovered}>
-          {tabs.length > 1 ? (
-            <div className="pb-5">
-              <ViewTabs
-                label="Traces views"
-                tabs={tabs.map((tab) => ({
-                  to: tab.path,
-                  label: tab.label,
-                  search: searchFor(tab),
-                }))}
-                current={current?.path ?? ""}
-              />
-            </div>
-          ) : null}
+        {/* One stack item, so no page air opens between the tabs and their
+          view. */}
+        <div>
+          <div inert={isCovered}>
+            {tabs.length > 1 ? (
+              <div className="pb-5">
+                <ViewTabs
+                  label="Traces views"
+                  tabs={tabs.map((tab) => ({
+                    to: tab.path,
+                    label: tab.label,
+                    search: searchFor(tab),
+                  }))}
+                  current={current?.path ?? ""}
+                />
+              </div>
+            ) : null}
+          </div>
+          <Outlet />
         </div>
-        <Outlet />
-      </div>
+      </PageStack>
     </UserColumnProvider>
   )
 }

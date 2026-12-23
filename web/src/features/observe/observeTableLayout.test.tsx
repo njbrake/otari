@@ -118,7 +118,7 @@ describe("the Requests table's layout", () => {
 
     await waitFor(() => expect(header(table, "Routing")).toBeInTheDocument())
     expect(header(table, "Status")).toBeInTheDocument()
-    expect(header(table, "Cost")).toHaveStyle({ width: "100px" })
+    expect(header(table, "Cost")).toHaveStyle({ width: "144px" })
     await waitFor(() =>
       expect(preferenceWrites(calls).map((call) => call.method)).toEqual([
         "DELETE",
@@ -141,7 +141,7 @@ describe("the Requests table's layout", () => {
       expect(header(table, "Time")).toHaveStyle({ width: "64px" }),
     )
     expect(header(table, "Model")).toBeInTheDocument()
-    expect(header(table, "Cost")).toHaveStyle({ width: "100px" })
+    expect(header(table, "Cost")).toHaveStyle({ width: "144px" })
   })
 
   it("keeps the defaults when the layout cannot be read", async () => {
@@ -154,7 +154,7 @@ describe("the Requests table's layout", () => {
     )
     const table = await grid()
     expect(header(table, "Routing")).toBeInTheDocument()
-    expect(header(table, "Cost")).toHaveStyle({ width: "100px" })
+    expect(header(table, "Cost")).toHaveStyle({ width: "144px" })
   })
 })
 
@@ -175,7 +175,7 @@ describe("the Sessions table's layout", () => {
     )
     const table = await screen.findByRole("grid", { name: "Sessions" })
     await waitFor(() => expect(header(table, "Tags")).toBeNull())
-    expect(header(table, "Levels")).toBeInTheDocument()
+    expect(header(table, "Errors")).toBeInTheDocument()
     expect(
       screen.getByRole("button", { name: "Columns, 1 hidden" }),
     ).toBeInTheDocument()

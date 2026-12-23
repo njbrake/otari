@@ -45,7 +45,13 @@ from gateway.models.usage import (
     UsageTaskContext,
 )
 from gateway.models.users import User
-from gateway.models.vector_stores import ForgottenVectorStore, VectorStore, VectorStoreFile, VectorStoreJob
+from gateway.models.vector_stores import (
+    ForgottenVectorStore,
+    VectorStore,
+    VectorStoreFile,
+    VectorStoreJob,
+    VectorStoreLeftover,
+)
 from gateway.services.tenancy.provisioning_service import DEFAULT_WORKSPACE_NAME
 from gateway.services.tools import _user_merge as user_merge_listeners
 
@@ -523,7 +529,7 @@ def test_a_merge_keeps_the_branch_budget_the_target_set_itself(
     assert kept == {(world.account, "both", Decimal(9)), (world.account, "theirs", Decimal(7))}
 
 
-def test_a_merge_moves_the_private_store_a_source_forgot(
+def test_a_merge_moves_the_private_store_a_source_forgot_or_removed(
     client: TestClient, master_key_header: dict[str, str], db_session_factory: Callable[[], Session], world: _World
 ) -> None:
     """The record names its creator without a foreign key, so the check over every reference does not see it."""
@@ -537,6 +543,13 @@ def test_a_merge_moves_the_private_store_a_source_forgot(
             forgotten_by="admin",
             created_by=LEGACY,
         ),
+        VectorStoreLeftover(
+            workspace_id=world.workspace_id,
+            vector_store_id="vs_removed",
+            provider="qdrant",
+            collection_names=["removed"],
+            created_by=LEGACY,
+        ),
     )
 
     response = _merge(client, master_key_header, target=world.account, source=LEGACY)
@@ -544,6 +557,7 @@ def test_a_merge_moves_the_private_store_a_source_forgot(
 
     with db_session_factory() as session:
         assert session.scalars(select(ForgottenVectorStore.created_by)).all() == [world.account]
+        assert session.scalars(select(VectorStoreLeftover.created_by)).all() == [world.account]
 
 
 def test_moved_usage_marks_its_hours_for_the_rollups_to_rebuild(

@@ -7,6 +7,7 @@ Each entry names the ``CoreFeature`` its own module declares, so nothing is buil
 Whether a listed feature runs is that feature's own ``enabled`` setting.
 """
 
+from gateway.api.routes.audit import FEATURE as AUDIT_LOG
 from gateway.api.routes.health_checks import FEATURE as HEALTH_CHECKS
 from gateway.api.routes.identity_apps import FEATURE as OAUTH_APPS
 from gateway.api.routes.mcp_catalog import FEATURE as MCP_CATALOG
@@ -22,6 +23,7 @@ from gateway.core.feature import CoreFeature
 
 CORE_FEATURES: tuple[CoreFeature, ...] = (
     OAUTH_APPS,
+    AUDIT_LOG,
     HEALTH_CHECKS,
     MCP_CATALOG,
     ORGANIZATION_SSO,

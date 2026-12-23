@@ -88,7 +88,7 @@ function renderTraffic(name: string) {
 }
 
 async function targetRows() {
-  const table = await screen.findByRole("table", {
+  const table = await screen.findByRole("grid", {
     name: "What each target did",
   })
   return within(table).getAllByRole("row")

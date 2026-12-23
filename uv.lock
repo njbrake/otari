@@ -322,7 +322,7 @@ wheels = [
 
 [[package]]
 name = "any-llm-sdk"
-version = "1.59.2"
+version = "1.59.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anthropic" },
@@ -333,9 +333,9 @@ dependencies = [
     { name = "rich" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/83/e4/1ff662aa25e54fe96f752e3b224ee064bc5f41f39641c2aaf0a7c3c67a66/any_llm_sdk-1.59.2.tar.gz", hash = "sha256:df8e1f23b555e1be6294473083ce83c57ba49c8684a76304c2204c7880ec5709", size = 386303, upload-time = "2026-12-19T08:57:33.273Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/00/b7/6e679dbf9a2d3706448f7c6f6f33decda9dca34575027fda920cc63f11ce/any_llm_sdk-1.59.3.tar.gz", hash = "sha256:0999c0d15489786de03da2235c9eb8ea4578ddcf06e37e15890e6412ed173731", size = 386368, upload-time = "2026-12-22T16:21:57.703Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/ff/cc/288585defec839e81562419ce319adafbb0a7968d2286d398ed349e7d796/any_llm_sdk-1.59.2-py3-none-any.whl", hash = "sha256:e8e27332cbde9ff43e01dbe6d6743199bef0803c1d98d4782467c562853642f3", size = 460970, upload-time = "2026-12-19T08:57:31.572Z" },
+    { url = "https://files.pythonhosted.org/packages/71/cc/eaf9b3155982debe2dec7bd5ccf99d84eef0cb776948aa66c89414ee7e33/any_llm_sdk-1.59.3-py3-none-any.whl", hash = "sha256:9173c647ede14620ee96013109a26139285fd0ec1e939a189ec6fb29683185b8", size = 461115, upload-time = "2026-12-22T16:21:56.11Z" },
 ]
 
 [package.optional-dependencies]

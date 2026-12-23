@@ -7,7 +7,6 @@ import {
   countedFailures,
   theWorkspace,
 } from "@/features/home/attention"
-import { useHomeAccount } from "@/features/home/overlayHomeAccount"
 import { type LimitTarget, perWords } from "@/features/spend/limits"
 import { keyName, memberName } from "@/features/spend/names"
 import { toMinute } from "@/features/spend/period"
@@ -48,7 +47,6 @@ export function useTeamAttention(spend: Spend, now: number): AttentionResult {
   const members = useOrganizationMembers()
   const keys = useKeys()
   const workspaces = useWorkspaces()
-  const account = useHomeAccount()
   const ceilings = useAllSpendCeilings()
   const access = useDeploymentAdminAccess()
   const isOperator = access.data === true
@@ -173,7 +171,6 @@ export function useTeamAttention(spend: Spend, now: number): AttentionResult {
       : access.isPending
         ? "loading"
         : "ready",
-    account: account.state,
   }
 
   return attention({
@@ -184,7 +181,6 @@ export function useTeamAttention(spend: Spend, now: number): AttentionResult {
     workspaceNames,
     targets,
     peopleOf,
-    account,
     orgDay: orgDayFigures,
     days: isSplit
       ? hasFailures

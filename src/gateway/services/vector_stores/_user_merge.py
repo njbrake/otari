@@ -17,6 +17,7 @@ class VectorStoreUserMergeListener:
         self._stores = repositories.stores
         self._files = repositories.files
         self._jobs = repositories.jobs
+        self._leftovers = repositories.leftovers
         self._forgotten = repositories.forgotten
 
     async def rows_elsewhere(self, user_id: str, workspace_ids: Collection[uuid.UUID]) -> list[str]:
@@ -26,6 +27,9 @@ class VectorStoreUserMergeListener:
             "vector_stores": await self._stores.has_user_rows_outside(user_id, workspace_ids, column="created_by"),
             "vector_store_files": await self._stores.any_outside(attached_to, workspace_ids),
             "vector_store_jobs": await self._jobs.has_user_rows_outside(user_id, workspace_ids),
+            "vector_store_leftovers": await self._leftovers.has_user_rows_outside(
+                user_id, workspace_ids, column="created_by"
+            ),
             "forgotten_vector_stores": await self._forgotten.has_user_rows_outside(
                 user_id, workspace_ids, column="created_by"
             ),
@@ -41,6 +45,7 @@ class VectorStoreUserMergeListener:
                 "vector_stores": await self._stores.count_naming_user(from_user_id, column="created_by"),
                 "vector_store_files": await self._files.count_naming_user(from_user_id, column="attached_by"),
                 "vector_store_jobs": await self._jobs.count_naming_user(from_user_id),
+                "vector_store_leftovers": await self._leftovers.count_naming_user(from_user_id, column="created_by"),
                 "forgotten_vector_stores": await self._forgotten.count_naming_user(from_user_id, column="created_by"),
             }
         # Each store before its attachments, the order a deletion of the store takes them in.
@@ -50,6 +55,10 @@ class VectorStoreUserMergeListener:
             "vector_stores": await self._stores.reassign_user(from_user_id, to_user_id, column="created_by"),
             "vector_store_files": await self._files.reassign_user(from_user_id, to_user_id, column="attached_by"),
             "vector_store_jobs": await self._jobs.reassign_user(from_user_id, to_user_id),
+            # A worker giving up a removal holds it until it has written the record that replaces it.
+            "vector_store_leftovers": await self._leftovers.reassign_user(
+                from_user_id, to_user_id, column="created_by"
+            ),
             "forgotten_vector_stores": await self._forgotten.reassign_user(
                 from_user_id, to_user_id, column="created_by"
             ),

@@ -325,8 +325,8 @@ describe("ObserveFilterSheet on Sessions", () => {
     expect(screen.queryAllByRole("button", { name: /^Filter / })).toEqual([])
     const { user, sheet } = await openSheet()
 
-    expect(sectionNames(sheet)).toEqual(["User", "Levels"])
-    await user.click(within(sheet).getByRole("button", { name: "Levels" }))
+    expect(sectionNames(sheet)).toEqual(["User", "Errors"])
+    await user.click(within(sheet).getByRole("button", { name: "Errors" }))
     await user.click(within(sheet).getByRole("checkbox", { name: "Error" }))
 
     await waitFor(() => expect(urlParams().get("status")).toBe("error"))

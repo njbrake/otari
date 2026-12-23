@@ -62,3 +62,12 @@ def test_the_fork_keeps_its_own_id_for_the_usage_index_and_renames_upstreams_vec
         "b8e2d4f6a1c3_usage_logs_user_workspace_index.py"
     ]
     assert 'revision: str = "c4f8a2d6e1b9"' in (versions / "c4f8a2d6e1b9_add_vector_stores.py").read_text()
+
+
+def test_the_fork_keeps_its_own_id_for_the_usage_rollups_and_renames_upstreams_provider_filter_revision() -> None:
+    """Both were ``b4d6f8a0c2e3``. The fork's ran in production first, so a database there would skip the tables."""
+    versions = _REPO_ROOT / "alembic" / "versions"
+
+    assert [path.name for path in versions.glob("b4d6f8a0c2e3_*.py")] == ["b4d6f8a0c2e3_usage_rollups.py"]
+    renamed = versions / "c7a9d1f3b5e8_add_workspace_provider_filters.py"
+    assert 'revision: str = "c7a9d1f3b5e8"' in renamed.read_text()

@@ -24,10 +24,6 @@ import type { ReactNode } from "react"
  * edge on either line, takes the whole width on a phone as it always has, and
  * its own controls wrap inside it once it is narrower than they are, so
  * nothing in the header can push past the page.
- *
- * `pb-5` rather than a gap on the parent, because a page is a stack of bands
- * that set their own rules and spacing, and a column gap would add air above
- * the first rule as well.
  */
 export function PageIntro({
   title,
@@ -43,7 +39,7 @@ export function PageIntro({
   detail?: ReactNode
 }) {
   return (
-    <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-4 pb-5">
+    <header className="otari-page-intro flex flex-wrap items-start justify-between gap-x-6 gap-y-4 pb-4 md:pb-6">
       <div className="min-w-0 max-w-[38.75rem]">
         {leading ? (
           <div className="flex items-center gap-3">

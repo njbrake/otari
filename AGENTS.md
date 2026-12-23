@@ -19,6 +19,7 @@ Root `CLAUDE.md` is a `@AGENTS.md` import; always edit `AGENTS.md`, never `CLAUD
 - **Tests**:
   - `make test-unit` / `make test-integration` / `make test-libs` / `make test-frameworks`.
   - Dashboard tests: `pnpm --dir web test` (use `pnpm`, never `npm`).
+  - Dashboard lines: a page never draws its own; the shared components do (`web/design/lines.md`). After a dashboard change, build and run `pnpm --dir web run e2e:lines`, which measures every route. `-g "/budgets"` narrows it.
   - Integration tests require PostgreSQL (`TEST_DATABASE_URL` server URL with `CREATE DATABASE` privileges, or Docker Testcontainers `postgres:17`). Each xdist worker creates/drops its own `postgres_gw*` database; never share one `TEST_DATABASE_URL` across concurrent runs.
   - OSS standalone smoke test (stdlib-only, `--no-dev`): `uv run --frozen --no-dev python scripts/oss_edition_smoke.py`.
   - Never add global pytest `reruns`; mark genuinely flaky tests with `@pytest.mark.flaky(reruns=...)` and a reason.
@@ -39,10 +40,11 @@ Root `CLAUDE.md` is a `@AGENTS.md` import; always edit `AGENTS.md`, never `CLAUD
 - Never file a GitHub issue directly; draft it for a human to file.
 
 ## This Fork (`njbrake/otari`)
-- **Migrations**: `c4f8a2d6e1b9_add_vector_stores.py` is upstream's `b8e2d4f6a1c3_add_vector_stores.py`, renamed because the fork's own `b8e2d4f6a1c3` already ran in production. Keep the rename on every sync, and repoint new upstream migrations that name the old ID.
+- **Migrations**: `c4f8a2d6e1b9_add_vector_stores.py` is upstream's `b8e2d4f6a1c3_add_vector_stores.py`, renamed because the fork's own `b8e2d4f6a1c3` already ran in production. `c7a9d1f3b5e8_add_workspace_provider_filters.py` is likewise upstream's `b4d6f8a0c2e3`, the ID of the fork's usage rollups. Keep both renames on every sync, and repoint new upstream migrations that name an old ID.
 - **Usage rollups**: On PostgreSQL the aggregate reads take whole hours from `usage_rollups`, kept by triggers on `usage_logs` and a lifespan refresh. A new filter is either over a column the rollups keep (`_key_conditions` in `usage_log_repository.py`) or one only a row carries (`_row_only_conditions`); `tests/integration/test_usage_rollups.py` checks that both answer alike. Upstream's `usage_hourly` tables exist, but nothing writes them.
 - **Budget holds**: The sweep clamps a counter untouched for the reservation TTL to the sum of its active rows. A transaction that moves a hold on a user's row or a ceiling's calls `defer_commit_flush` before its first write, so its row lock does not outlast a slow WAL flush.
 - **Keys**: An organization owner or admin may edit, disable and delete members' keys, but is refused anything that yields a colleague's secret or acts as them, rotation and federation rules included.
 - **User merge**: Every table with a foreign key to `users.user_id` needs a merge listener (`tests/integration/test_user_merge.py`).
+- **Home**: Keeps the Team budget figure and the Needs attention band, which upstream dropped, so `spend.organization` in `useSpend.ts` and `spend/pace.ts` stay too.
 - **Dashboard swipe**: `web/src/app/useDrawerSwipe.ts` opens the phone menu on a sideways swipe, unless the touch starts on something that pans sideways itself. A chart's drag selection opts out by leaving `pan-x` out of `touch-action`.
 - **Left out on purpose**: feedback forwarding, the retired `/v1` 404 router and the GitHub star prompt.

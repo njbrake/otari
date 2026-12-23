@@ -8,6 +8,8 @@ import { EmptyMessage } from "@/design-system/feedback/EmptyMessage"
 import { ErrorBanner } from "@/design-system/feedback/ErrorBanner"
 import { useIsMobile } from "@/design-system/hooks/useIsMobile"
 import { PageIntro } from "@/design-system/layout/PageIntro"
+import { PageStack } from "@/design-system/layout/PageStack"
+import { Section } from "@/design-system/layout/Section"
 import { TableScrollFrame } from "@/design-system/layout/TableScrollFrame"
 import { Sparkline } from "@/design-system/metrics/charts"
 import { KpiCell } from "@/design-system/metrics/KpiCell"
@@ -583,7 +585,7 @@ export function MemberHome({
   }.`
 
   return (
-    <div className="flex flex-col gap-6">
+    <PageStack>
       <PageIntro
         title="Activity"
         action={
@@ -652,171 +654,173 @@ export function MemberHome({
       ) : (
         <MemberAttentionBand attention={attention} />
       )}
-      <KpiStrip isEmpty={false} columns={4}>
-        <KpiCell
-          label={figureLabel("Spent", window)}
-          value={spend.totals ? formatUsd(total) : "—"}
-          isLoading={isReading}
-          delta={
-            delta !== null ? (
-              <TrendChip
-                fraction={delta}
-                polarity="neutral"
-                caption={comparedWith(window)}
-              />
-            ) : undefined
-          }
-          subline={
-            !spend.totals
-              ? delta !== null
-                ? undefined
-                : unreadLine
-              : paidSplitLine(spend.totals) ||
-                (spentFacts.length > 0
-                  ? spentFacts
-                  : delta !== null
-                    ? undefined
-                    : requestCount > 0
-                      ? `${formatNumber(requestCount)} requests`
-                      : "No requests yet")
-          }
-          graphic={slot(
-            spend.series.length > 1 ? (
-              <Sparkline
-                values={spend.series.map((point) => point.cost)}
-                ariaLabel={`Your spend per ${window.bucket} over the window`}
-                height={40}
-              />
-            ) : undefined,
-          )}
-        />
-        <KpiCell
-          label="Your limit"
-          value={limit === undefined ? "—" : memberLimitFigure(limit)}
-          subline={isMobile ? undefined : limitWords}
-          // A half-width cell would cut the subline short, so on a phone the
-          // words and the note wrap together under the figure, as far apart
-          // as the desktop cell sets them.
-          delta={
-            isMobile && limitWords ? (
-              <span className="flex flex-col gap-3.5 whitespace-normal">
-                <span>{limitWords}</span>
-                {limitNote ? <span>{limitNote}</span> : null}
-              </span>
-            ) : undefined
-          }
-          // On its own line, wrapping: the subline truncates, and this is the
-          // sentence that must be read whole.
-          graphic={
-            limitNote && !isMobile ? (
-              // Top-aligned, so a one-line note starts where a two-line one does.
-              <span className="self-start whitespace-normal text-caption">
-                {limitNote}
-              </span>
-            ) : (
-              slot(undefined)
-            )
-          }
-        />
-        <KpiCell
-          label={figureLabel("Tokens", window)}
-          value={
-            spend.totals
-              ? formatTokens(billedTokenTotal(spend.totals) ?? 0)
-              : "—"
-          }
-          isLoading={isReading}
-          subline={
-            !spend.totals
-              ? unreadLine
-              : cacheTotals.input > 0
-                ? // The split took the request count off the Spent tile.
-                  `${paidSplitLine(spend.totals) ? `${formatNumber(requestCount)} requests · ` : ""}${formatPct(cacheTotals.read / cacheTotals.input)} of input from cache`
-                : requestCount > 0
-                  ? `${formatNumber(requestCount)} requests`
-                  : "No requests yet"
-          }
-          graphic={slot(
-            spend.series.length > 1 ? (
-              <Sparkline
-                values={spend.series.map(
-                  (point) => point.input_tokens + point.output_tokens,
-                )}
-                ariaLabel={`Your billed tokens per ${window.bucket} over the window`}
-                height={40}
-              />
-            ) : undefined,
-          )}
-        />
-        {hasSessions ? (
+      <Section>
+        <KpiStrip isEmpty={false} columns={4}>
           <KpiCell
-            label="Your sessions"
-            value={
-              sessionCount === undefined ? "—" : formatNumber(sessionCount)
+            label={figureLabel("Spent", window)}
+            value={spend.totals ? formatUsd(total) : "—"}
+            isLoading={isReading}
+            delta={
+              delta !== null ? (
+                <TrendChip
+                  fraction={delta}
+                  polarity="neutral"
+                  caption={comparedWith(window)}
+                />
+              ) : undefined
             }
             subline={
-              sessionsFailed
-                ? "Could not load"
-                : `${windowSpan(window)} in ${workspace}`
+              !spend.totals
+                ? delta !== null
+                  ? undefined
+                  : unreadLine
+                : paidSplitLine(spend.totals) ||
+                  (spentFacts.length > 0
+                    ? spentFacts
+                    : delta !== null
+                      ? undefined
+                      : requestCount > 0
+                        ? `${formatNumber(requestCount)} requests`
+                        : "No requests yet")
             }
             graphic={slot(
-              sessionCount ? (
-                <Link
-                  to="/traces"
-                  search={mySessions}
-                  className="self-start text-xs text-link underline max-sm:inline-flex max-sm:min-h-11 max-sm:items-center"
-                >
-                  See your sessions
-                </Link>
+              spend.series.length > 1 ? (
+                <Sparkline
+                  values={spend.series.map((point) => point.cost)}
+                  ariaLabel={`Your spend per ${window.bucket} over the window`}
+                  height={40}
+                />
               ) : undefined,
             )}
           />
-        ) : (
-          // The owner's Home has this cell, so the strip keeps its four.
           <KpiCell
-            label={figureLabel("Failures", window)}
+            label="Your limit"
+            value={limit === undefined ? "—" : memberLimitFigure(limit)}
+            subline={isMobile ? undefined : limitWords}
+            // A half-width cell would cut the subline short, so on a phone the
+            // words and the note wrap together under the figure, as far apart
+            // as the desktop cell sets them.
+            delta={
+              isMobile && limitWords ? (
+                <span className="flex flex-col gap-3.5 whitespace-normal">
+                  <span>{limitWords}</span>
+                  {limitNote ? <span>{limitNote}</span> : null}
+                </span>
+              ) : undefined
+            }
+            // On its own line, wrapping: the subline truncates, and this is the
+            // sentence that must be read whole.
+            graphic={
+              limitNote && !isMobile ? (
+                // Top-aligned, so a one-line note starts where a two-line one does.
+                <span className="self-start whitespace-normal text-caption">
+                  {limitNote}
+                </span>
+              ) : (
+                slot(undefined)
+              )
+            }
+          />
+          <KpiCell
+            label={figureLabel("Tokens", window)}
             value={
               spend.totals
-                ? formatPct(
-                    requestCount > 0
-                      ? spend.totals.error_count / requestCount
-                      : 0,
-                  )
+                ? formatTokens(billedTokenTotal(spend.totals) ?? 0)
                 : "—"
             }
             isLoading={isReading}
-            severity={
-              spend.totals ? failureSeverity(failed, requestCount) : undefined
-            }
             subline={
-              spend.totals ? (
-                <FigureLinks
-                  links={[
-                    {
-                      text: `${formatNumber(failed)} failed`,
-                      search: { ...mySessions, status: "error" },
-                      isShown: hasRequestsPage,
-                    },
-                    {
-                      text: `${formatNumber(detail.unpriced ?? 0)} unpriced`,
-                      search: {
-                        ...mySessions,
-                        status: "success",
-                        priced: "false",
-                      },
-                      isShown: hasRequestsPage && (detail.unpriced ?? 0) > 0,
-                    },
-                  ]}
-                  fallback={`${formatNumber(failed)} failed`}
-                />
-              ) : (
-                unreadLine
-              )
+              !spend.totals
+                ? unreadLine
+                : cacheTotals.input > 0
+                  ? // The split took the request count off the Spent tile.
+                    `${paidSplitLine(spend.totals) ? `${formatNumber(requestCount)} requests · ` : ""}${formatPct(cacheTotals.read / cacheTotals.input)} of input from cache`
+                  : requestCount > 0
+                    ? `${formatNumber(requestCount)} requests`
+                    : "No requests yet"
             }
-            graphic={slot(undefined)}
+            graphic={slot(
+              spend.series.length > 1 ? (
+                <Sparkline
+                  values={spend.series.map(
+                    (point) => point.input_tokens + point.output_tokens,
+                  )}
+                  ariaLabel={`Your billed tokens per ${window.bucket} over the window`}
+                  height={40}
+                />
+              ) : undefined,
+            )}
           />
-        )}
-      </KpiStrip>
+          {hasSessions ? (
+            <KpiCell
+              label="Your sessions"
+              value={
+                sessionCount === undefined ? "—" : formatNumber(sessionCount)
+              }
+              subline={
+                sessionsFailed
+                  ? "Could not load"
+                  : `${windowSpan(window)} in ${workspace}`
+              }
+              graphic={slot(
+                sessionCount ? (
+                  <Link
+                    to="/traces"
+                    search={mySessions}
+                    className="self-start text-xs text-link underline max-sm:inline-flex max-sm:min-h-11 max-sm:items-center"
+                  >
+                    See your sessions
+                  </Link>
+                ) : undefined,
+              )}
+            />
+          ) : (
+            // The owner's Home has this cell, so the strip keeps its four.
+            <KpiCell
+              label={figureLabel("Failures", window)}
+              value={
+                spend.totals
+                  ? formatPct(
+                      requestCount > 0
+                        ? spend.totals.error_count / requestCount
+                        : 0,
+                    )
+                  : "—"
+              }
+              isLoading={isReading}
+              severity={
+                spend.totals ? failureSeverity(failed, requestCount) : undefined
+              }
+              subline={
+                spend.totals ? (
+                  <FigureLinks
+                    links={[
+                      {
+                        text: `${formatNumber(failed)} failed`,
+                        search: { ...mySessions, status: "error" },
+                        isShown: hasRequestsPage,
+                      },
+                      {
+                        text: `${formatNumber(detail.unpriced ?? 0)} unpriced`,
+                        search: {
+                          ...mySessions,
+                          status: "success",
+                          priced: "false",
+                        },
+                        isShown: hasRequestsPage && (detail.unpriced ?? 0) > 0,
+                      },
+                    ]}
+                    fallback={`${formatNumber(failed)} failed`}
+                  />
+                ) : (
+                  unreadLine
+                )
+              }
+              graphic={slot(undefined)}
+            />
+          )}
+        </KpiStrip>
+      </Section>
       {isFirstRun ? null : (
         <MonthBudget
           monthKey={get("month")}
@@ -836,7 +840,7 @@ export function MemberHome({
         userId={me}
         isEnabled={me !== undefined}
       />
-      <section aria-label="Where it went" className="flex flex-col gap-4">
+      <Section aria-label="Where it went">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-3">
           <h2 className="text-title">Where it went</h2>
           <FilterSelect
@@ -937,7 +941,7 @@ export function MemberHome({
             .
           </p>
         ) : null}
-      </section>
+      </Section>
       {hasRequestsPage && me ? (
         <RecentFailures
           window={window}
@@ -947,6 +951,6 @@ export function MemberHome({
           total={spend.totals?.error_count}
         />
       ) : null}
-    </div>
+    </PageStack>
   )
 }

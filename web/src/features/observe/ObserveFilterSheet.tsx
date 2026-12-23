@@ -177,7 +177,7 @@ function CostSection({
       : []),
   ]
   return (
-    <div className="flex flex-col gap-2 border-border border-t px-6 py-3">
+    <div className="flex flex-col gap-2 otari-gutter border-border border-t py-3">
       <span className="text-body">Cost</span>
       <Segmented
         label="Cost above"
@@ -216,7 +216,7 @@ function SortSection({ state }: { state: ObserveFilterState }) {
     SORT_CHOICES.find((choice) => choice.value === value)?.label ??
     "Newest first"
   return (
-    <div className="px-6">
+    <div className="otari-gutter">
       <Disclosure
         heading={
           <span className="flex min-w-0 items-center gap-2">
@@ -264,7 +264,7 @@ function SheetSection({
   const [hasOpened, setHasOpened] = useState(isExpanded)
   if (isExpanded && !hasOpened) setHasOpened(true)
   return (
-    <div className="border-border border-t px-6">
+    <div className="otari-gutter border-border border-t">
       <Disclosure
         heading={
           <span className="flex min-w-0 items-center gap-2">

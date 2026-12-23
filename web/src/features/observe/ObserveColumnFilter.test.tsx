@@ -370,8 +370,8 @@ describe("ObserveColumnFilter writing the URL", () => {
 
   it("offers Sessions only the outcomes a session has, and no exclusions", async () => {
     const { calls } = mockApi({ rows: [entry()] })
-    renderFunnel("sessions", "Levels", values("status"))
-    const { panel } = await open("Levels")
+    renderFunnel("sessions", "Errors", values("status"))
+    const { panel } = await open("Errors")
 
     expect(
       within(panel)

@@ -77,9 +77,11 @@ RUN apt-get update \
 
 # /data holds what must outlive the container: the default SQLite database and
 # the secret key file beside it. Created and owned here, so a volume mounted
-# there starts out writable by the otari user. No VOLUME instruction: Railway
+# there starts out writable by the otari user. /app/otari-files, the default for
+# uploaded files, is here for the same reason. No VOLUME instruction: Railway
 # refuses to build a Dockerfile that has one.
-RUN useradd -m -u 1000 otari && mkdir /data && chown otari:otari /app /data
+RUN useradd -m -u 1000 otari && mkdir /data /app/otari-files \
+    && chown otari:otari /app /app/otari-files /data
 
 COPY --from=builder --chown=otari:otari /app/.venv /app/.venv
 COPY --chown=otari:otari src ./src
@@ -101,7 +103,7 @@ RUN python -m compileall -q src cli/src
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')" || exit 1
+    CMD python -c "import os, urllib.request; urllib.request.urlopen('http://localhost:' + (os.environ.get('OTARI_PORT') or '8000') + '/api/v1/health')" || exit 1
 
 ARG OTARI_VERSION=0.0.0-dev
 ENV OTARI_VERSION=${OTARI_VERSION}

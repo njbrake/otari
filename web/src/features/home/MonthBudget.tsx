@@ -1,6 +1,7 @@
 import { EmptyMessage } from "@/design-system/feedback/EmptyMessage"
 import { Skeleton } from "@/design-system/feedback/Skeleton"
 import { InlineList } from "@/design-system/layout/InlineList"
+import { Section } from "@/design-system/layout/Section"
 import { FilterSelect } from "@/design-system/navigation/FilterSelect"
 import { BudgetChart } from "@/features/home/BudgetChart"
 import {
@@ -119,7 +120,7 @@ export function MonthBudget({
   }
 
   return (
-    <section aria-label="Monthly budget" className="flex flex-col gap-4">
+    <Section aria-label="Monthly budget">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
           <h2 className="text-title">Month against the budget</h2>
@@ -161,6 +162,6 @@ export function MonthBudget({
       ) : (
         <Skeleton className="h-52 w-full" />
       )}
-    </section>
+    </Section>
   )
 }

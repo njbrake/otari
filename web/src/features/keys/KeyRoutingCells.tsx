@@ -293,7 +293,7 @@ export function KeyRoutingSummary({
           {shown.map((model) => (
             <li
               key={model.name}
-              className="grid grid-cols-[1rem_minmax(0,1fr)_auto] items-baseline gap-2 border-t border-border-subtle py-1.5"
+              className="grid grid-cols-[1rem_minmax(0,1fr)_auto] items-baseline gap-2 py-1"
             >
               <FiAlertTriangle aria-hidden className="size-3 text-warning" />
               <span className="min-w-0 truncate">

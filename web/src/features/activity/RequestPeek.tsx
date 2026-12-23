@@ -115,7 +115,7 @@ function RequestPeekActions({ entry }: { entry: UsageEntry }) {
   const canRun = useCanContribute()
   const tools = listToolUsage(entry)
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border px-4 py-3">
+    <div className="flex shrink-0 flex-wrap items-center gap-2 otari-gutter border-t border-border py-3">
       <span className="text-caption">Filter to</span>
       {entry.source_label ? (
         <Button

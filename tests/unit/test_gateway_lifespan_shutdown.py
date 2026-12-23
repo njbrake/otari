@@ -299,6 +299,7 @@ def _full_config(**overrides: Any) -> GatewayConfig:
         "master_key": "sk-test-master",
         "sandbox_url": "http://sandbox:8080",
         "telemetry_retention_days": 90,
+        "enable_metrics": True,
     }
     return GatewayConfig(**{**settings, **overrides})
 
@@ -345,6 +346,16 @@ async def test_vector_store_ingestion_stops_with_its_switch(monkeypatch: pytest.
 
     assert "vector store ingestion" not in names
     assert names == [worker.name for worker in _LIFESPAN_WORKERS if worker.name != "vector store ingestion"]
+
+
+@pytest.mark.asyncio
+async def test_waiting_vector_store_work_is_counted_only_where_metrics_are_served(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Counting depends on metrics alone, so a process with ingestion off still reports what waits."""
+    names, _called = await _started_worker_names(_full_config(enable_metrics=False), monkeypatch)
+
+    assert names == [worker.name for worker in _LIFESPAN_WORKERS if worker.name != "vector store backlog"]
 
 
 @pytest.mark.asyncio

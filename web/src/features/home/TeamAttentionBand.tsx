@@ -2,6 +2,8 @@ import { Link } from "@tanstack/react-router"
 import { useState } from "react"
 import { Skeleton } from "@/design-system/feedback/Skeleton"
 import { Dot } from "@/design-system/indicators/Dot"
+import { Collection } from "@/design-system/layout/Collection"
+import { Section } from "@/design-system/layout/Section"
 import {
   type Severity,
   SeverityMark,
@@ -12,8 +14,7 @@ import type { LimitTarget } from "@/features/spend/limits"
 import type { Spend } from "@/features/spend/useSpend"
 import { useSelectedWorkspace } from "@/shared/hooks/SelectedWorkspace"
 
-const ROW =
-  "flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border-subtle py-2.5"
+const ROW = "otari-gutter flex flex-wrap items-center gap-x-4 gap-y-1 py-2.5"
 
 /** How urgent an item is, in the band's word for it. */
 export const severityOf = (isUrgent: boolean): Severity =>
@@ -79,8 +80,6 @@ function ItemRow({
           >
             {action.label}
           </button>
-        ) : action.node ? (
-          action.node
         ) : action.to ? (
           <Link
             to={action.to}
@@ -118,9 +117,9 @@ export function TeamAttentionBand({
   const [isExpanded, setExpanded] = useState(false)
   const shown = isExpanded ? [...result.items, ...result.folded] : result.items
   return (
-    <section aria-label="Needs attention" className="flex flex-col">
-      <h2 className="pb-2 text-overline">Needs attention</h2>
-      <ul className="flex flex-col border-t border-border">
+    <Section aria-label="Needs attention">
+      <h2 className="text-overline">Needs attention</h2>
+      <Collection as="ul">
         {result.isLoading ? (
           <li className={ROW} aria-busy="true">
             <Skeleton className="h-5 w-[28rem] max-w-full" />
@@ -159,7 +158,7 @@ export function TeamAttentionBand({
             ))}
           </>
         )}
-      </ul>
-    </section>
+      </Collection>
+    </Section>
   )
 }

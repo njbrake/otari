@@ -15,6 +15,7 @@ import { PageLoading } from "@/design-system/feedback/PageLoading"
 import { SearchField } from "@/design-system/forms/SearchField"
 import { useIsMobile } from "@/design-system/hooks/useIsMobile"
 import { PageIntro } from "@/design-system/layout/PageIntro"
+import { Section } from "@/design-system/layout/Section"
 import { TableScrollFrame } from "@/design-system/layout/TableScrollFrame"
 import { ActivityTimeline } from "@/features/activity/ActivityTimeline"
 import { ObserveColumnFilter } from "@/features/observe/ObserveColumnFilter"
@@ -90,6 +91,7 @@ const SORT_COLUMNS: Record<TraceSortKey, string> = {
   errors: "levels",
   latency: "latency",
   tokens: "tokens",
+  spans: "spans",
   cost: "cost",
 }
 const isSortKey = (value: string): value is TraceSortKey =>
@@ -347,7 +349,7 @@ function SessionsPageContent({ embedded }: { embedded: boolean }) {
     },
   )
   // Inside the Overview the shared filters are set from the headers
-  // (`OBSERVE_FILTER_COLUMNS`): User, and Levels for the outcome.
+  // (`OBSERVE_FILTER_COLUMNS`): User, and Errors for the outcome.
   const tableColumns = useMemo(
     () =>
       columns(peekId, withMarks, !isMobile || showUser).map((column) => {
@@ -529,6 +531,8 @@ function SessionsPageContent({ embedded }: { embedded: boolean }) {
             additive={false}
             totals={windowTotals(count)}
           />
+        </div>
+        <Section>
           {embedded ? null : (
             <div className="otari-toolbar flex flex-wrap items-center gap-2">
               {searchField(
@@ -577,8 +581,8 @@ function SessionsPageContent({ embedded }: { embedded: boolean }) {
             hasNextFallback={traces.data?.has_more ?? false}
             label="Sessions"
           />
-          {isOwner ? <BreakGlassLog /> : null}
-        </div>
+        </Section>
+        {isOwner ? <BreakGlassLog /> : null}
       </div>
 
       {open ? (

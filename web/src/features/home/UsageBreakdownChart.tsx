@@ -168,7 +168,7 @@ export function UsageBreakdownChart({
   const { chart, starts, isLoading, isEmpty } = view
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="otari-usage-chart flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
         <Segmented
           label="Chart shows"
