@@ -2,7 +2,11 @@
 package, so a name from that ring breaks imports.
 """
 
-from gateway.services.tenancy.authorization import VisibleWorkspaces, resolve_visible_workspace_scope
+from gateway.services.tenancy.authorization import (
+    VisibleWorkspaces,
+    resolve_visible_workspace_scope,
+    workspace_organizations,
+)
 from gateway.services.tenancy.org_provider_key_service import OrgProviderKeyService
 from gateway.services.tenancy.organization_domain_service import (
     DomainAutoJoinListener,
@@ -51,4 +55,5 @@ __all__ = [
     "update_avatar_face",
     "update_full_name",
     "update_ip_consent",
+    "workspace_organizations",
 ]

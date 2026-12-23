@@ -3,7 +3,9 @@
 import uuid
 from collections.abc import Collection, Mapping
 
+from gateway.core.unit_of_work import UnitOfWork
 from gateway.repositories.vector_stores import VectorStoreRepositories
+from gateway.services.tenancy import workspace_organizations
 
 
 class VectorStoreUserMergeListener:
@@ -13,7 +15,8 @@ class VectorStoreUserMergeListener:
     Runs inside the caller's Unit of Work block.
     """
 
-    def __init__(self, repositories: VectorStoreRepositories) -> None:
+    def __init__(self, uow: UnitOfWork, repositories: VectorStoreRepositories) -> None:
+        self._uow = uow
         self._stores = repositories.stores
         self._files = repositories.files
         self._jobs = repositories.jobs
@@ -23,15 +26,17 @@ class VectorStoreUserMergeListener:
     async def rows_elsewhere(self, user_id: str, workspace_ids: Collection[uuid.UUID]) -> list[str]:
         """The tables holding a row of ``user_id`` in a workspace other than these."""
         attached_to = await self._files.stores_with_files_of([user_id])
+        # Leftovers and forgotten records outlive their workspace, and one that is gone is no organization's.
+        others = set(await workspace_organizations(self._uow)) - set(workspace_ids)
         found = {
             "vector_stores": await self._stores.has_user_rows_outside(user_id, workspace_ids, column="created_by"),
             "vector_store_files": await self._stores.any_outside(attached_to, workspace_ids),
             "vector_store_jobs": await self._jobs.has_user_rows_outside(user_id, workspace_ids),
-            "vector_store_leftovers": await self._leftovers.has_user_rows_outside(
-                user_id, workspace_ids, column="created_by"
+            "vector_store_leftovers": not others.isdisjoint(
+                await self._leftovers.workspaces_naming_user(user_id, column="created_by")
             ),
-            "forgotten_vector_stores": await self._forgotten.has_user_rows_outside(
-                user_id, workspace_ids, column="created_by"
+            "forgotten_vector_stores": not others.isdisjoint(
+                await self._forgotten.workspaces_naming_user(user_id, column="created_by")
             ),
         }
         return [name for name, outside in found.items() if outside]

@@ -891,6 +891,36 @@ def test_rows_in_another_organizations_workspace_refuse_the_merge(
     assert set(moved) == {LEGACY}
 
 
+@pytest.mark.parametrize("is_deleted", [False, True])
+def test_a_removal_elsewhere_refuses_the_merge_only_while_its_workspace_exists(
+    client: TestClient, master_key_header: dict[str, str], db_session: Session, world: _World, is_deleted: bool
+) -> None:
+    other = Organization(name="Other", slug="other")
+    db_session.add(other)
+    db_session.commit()
+    elsewhere = Workspace(name="Other one", organization_id=other.id)
+    db_session.add(elsewhere)
+    db_session.commit()
+    records = {"workspace_id": elsewhere.id, "provider": "qdrant", "collection_names": ["c"], "created_by": LEGACY}
+    db_session.add(VectorStoreLeftover(vector_store_id="vs_removed", **records))
+    db_session.add(ForgottenVectorStore(vector_store_id="vs_gone", forgotten_by="admin", **records))
+    db_session.commit()
+    if is_deleted:
+        db_session.delete(elsewhere)
+        db_session.commit()
+
+    response = _merge(client, master_key_header, target=world.account, source=LEGACY, preview=True)
+
+    if is_deleted:
+        assert response.status_code == status.HTTP_200_OK, response.text
+        moved = response.json()["moved"]
+        assert moved["vector_store_leftovers"] == moved["forgotten_vector_stores"] == 1
+    else:
+        assert response.status_code == status.HTTP_409_CONFLICT, response.text
+        for table in ("vector_store_leftovers", "forgotten_vector_stores"):
+            assert table in response.json()["detail"], table
+
+
 def test_an_end_user_another_organization_bills_refuses_the_merge(
     client: TestClient,
     master_key_header: dict[str, str],

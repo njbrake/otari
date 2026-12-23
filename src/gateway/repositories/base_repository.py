@@ -104,6 +104,12 @@ class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
         )
         return found.first() is not None
 
+    async def workspaces_naming_user(self, user_id: str, *, column: str) -> set[uuid.UUID]:
+        """The workspaces of the rows naming ``user_id`` in ``column``."""
+        workspace = getattr(self.model_class, "workspace_id")
+        owner = getattr(self.model_class, column)
+        return set((await self.db.execute(select(workspace).where(owner == user_id).distinct())).scalars())
+
     async def values_for_user(self, user_id: str, column: str) -> set[Any]:
         """The distinct values ``user_id``'s rows hold in ``column``."""
         rows = await self.db.execute(

@@ -266,7 +266,7 @@ def get_user_merge_service(
             AliasUserMergeListener(db),
             BatchUserMergeListener(db),
             SavedViewUserMergeListener(SavedViewRepository(uow)),
-            VectorStoreUserMergeListener(VectorStoreRepositories.on(uow)),
+            VectorStoreUserMergeListener(uow, VectorStoreRepositories.on(uow)),
         ),
     )
 
