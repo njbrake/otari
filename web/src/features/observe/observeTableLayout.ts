@@ -10,8 +10,8 @@ export type LayoutView = Extract<ObserveView, "sessions" | "requests">
 /**
  * Each table's columns in their order, as the Columns control lists them, with
  * the width each starts at and the narrowest a drag may leave it. A column
- * with no `width` shares what the others leave. The defaults are the lanes the
- * tables' blocks in `globals.css` gave them before they could be dragged.
+ * with no `width` shares what the others leave. A table that is not resizable
+ * takes the lanes in its `globals.css` block instead.
  */
 export const OBSERVE_TABLE_LAYOUTS: Record<
   LayoutView,

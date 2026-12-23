@@ -2770,6 +2770,10 @@ body {
   width: calc(18rem + var(--outer));
   min-width: calc(18rem + var(--outer));
 }
+/* Dragged narrower than its name, the lane cuts the name with an ellipsis. */
+.otari-sessions-table .table__cell[data-column="model"] .tooltip__trigger {
+  max-width: 100%;
+}
 .otari-sessions-table .table__column[data-key="user"] {
   width: calc(4.5rem + var(--outer));
   min-width: calc(4.5rem + var(--outer));

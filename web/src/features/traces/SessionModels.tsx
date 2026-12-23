@@ -82,7 +82,7 @@ export function SessionModels({ models }: { models: readonly SessionModel[] }) {
   const makers = sessionMakers(models)
   const hasOtherModels = models.length > 1
   const cell = (
-    <span className="group/models inline-flex max-w-64 min-w-0 items-center gap-2">
+    <span className="group/models inline-flex max-w-[min(16rem,100%)] min-w-0 items-center gap-2">
       {/* Reversed in the DOM and laid out right to left, so the first maker
           sits leftmost and, painted last, on top. */}
       <span aria-hidden className="flex shrink-0 flex-row-reverse">
