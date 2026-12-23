@@ -151,6 +151,9 @@ allocator="$(curl -sf -H "Otari-Key: Bearer test-master-key" "http://localhost:8
 echo "The memory diagnostics report allocator: $allocator"
 if [[ "$allocator" != "jemalloc" ]]; then
     echo "Expected the memory diagnostics to report jemalloc"
+    exit 1
+fi
+
 # Judged by the image's own HEALTHCHECK, which is what a deployment sees, on a
 # port of its own, which that check has to follow.
 echo "Starting a worker from the same image on the same database..."
