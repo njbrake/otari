@@ -185,11 +185,12 @@ def contains_pattern(term: str) -> str:
 
 def utc_bound(value: datetime | None) -> datetime | None:
     """asyncpg reads a naive datetime as local, so an offset-less bound would select different rows
-    per deployment; it is pinned to UTC.
+    per deployment; it is pinned to UTC. SQLite compares a bound's wall-clock digits and drops the
+    offset, so an aware one is converted.
     """
-    if value is None or value.tzinfo is not None:
-        return value
-    return value.replace(tzinfo=UTC)
+    if value is None:
+        return None
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
 def utc_iso(value: datetime) -> str:

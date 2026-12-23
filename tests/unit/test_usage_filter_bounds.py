@@ -44,7 +44,7 @@ def test_list_and_count_filters_pin_a_naive_bound_to_utc() -> None:
     ]
 
 
-def test_list_and_count_filters_leave_an_offset_bound_alone() -> None:
+def test_list_and_count_filters_keep_the_moment_of_an_offset_bound() -> None:
     offset = timezone(timedelta(hours=-4))
     aware_start = _NAIVE_START.replace(tzinfo=offset)
     conditions = usage_conditions(UsageFilters(start_date=aware_start), UsageScope(workspaces=None), "postgresql")
@@ -83,12 +83,11 @@ async def test_sqlite_reads_an_offset_bound_as_its_utc_moment() -> None:
             await session.commit()
             # Midnight five hours east is 19:00 UTC the day before.
             start = datetime(2026, 3, 1, tzinfo=timezone(timedelta(hours=5)))
-            summary = await get_usage_service(UnitOfWork(session), HeavyUsageReads(1)).summary(
-                UsageFilters(start_date=start, end_date=start + timedelta(hours=3)),
-                UsageScope(workspaces=[workspace]),
-                bucket="hour",
-                dimensions=["none"],
-            )
+            filters = UsageFilters(start_date=start, end_date=start + timedelta(hours=3))
+            scope = UsageScope(workspaces=[workspace])
+            usage = get_usage_service(UnitOfWork(session), HeavyUsageReads(1))
+            summary = await usage.summary(filters, scope, bucket="hour", dimensions=["none"])
             assert summary.totals.request_count == 1
+            assert await usage.count(filters, scope) == 1
     finally:
         await engine.dispose()
