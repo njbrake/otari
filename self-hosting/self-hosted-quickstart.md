@@ -2,7 +2,7 @@
 
 In this tutorial you run Otari on your own machine with Docker Compose, connect
 it to OpenAI, and send your first request through it. For a throwaway container
-with no clone, see the [README quickstart](https://github.com/mozilla-ai/otari/blob/50bf123c25258d92f7dac338435e10d1a29ed571/README.md#quickstart) instead.
+with no clone, see the [README quickstart](https://github.com/mozilla-ai/otari/blob/5c6c496c136975737313d17adbe06f1c0c5a6d31/README.md#quickstart) instead.
 
 You need:
 
@@ -44,7 +44,8 @@ export OTARI_MASTER_KEY=$(grep '^OTARI_MASTER_KEY=' .env | cut -d= -f2-)
 - `OTARI_MASTER_KEY` is the key you manage the gateway with.
 - `OTARI_SECRET_KEY` encrypts the provider credentials Otari stores.
 - `OTARI_PROVIDER_ACCOUNT_PEPPER` names the provider accounts that hold copies
-  of attached files. Compose requires it.
+  of attached files. Without it, Otari turns provider copies off and logs a
+  warning.
 
 The last command puts the master key in your shell for steps 4 and 5; run it
 again in a new shell. If `.env` already existed, check that it sets all six
@@ -115,8 +116,8 @@ The answer is an OpenAI-style chat completion, with the model's reply in
 
 Open <http://localhost:8000/> and sign in with your master key (`echo
 $OTARI_MASTER_KEY` prints it). Open **Traces**, then its **Requests** view, to
-see your request with its model, tokens and cost. The OpenAI provider is under
-**Deployment**, **Hosted providers**, in the account menu.
+see your request with its model, tokens and cost. For the OpenAI provider, open the account menu
+and choose **Settings**, then **Deployment** → **Hosted providers**.
 
 ## Next steps
 

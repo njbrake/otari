@@ -36,6 +36,10 @@
 [OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
 {% endopenapi-operation %}
 
+{% openapi-operation spec="otari-openapi-spec-preview" path="/api/v1/organizations/me/member-invitations" method="get" %}
+[OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
+{% endopenapi-operation %}
+
 {% openapi-operation spec="otari-openapi-spec-preview" path="/api/v1/organizations/me/member-invitations" method="post" %}
 [OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
 {% endopenapi-operation %}
@@ -48,7 +52,7 @@
 [OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
 {% endopenapi-operation %}
 
-{% openapi-operation spec="otari-openapi-spec-preview" path="/api/v1/organizations/me/member-invitations/{invitation_id}/reissue" method="post" %}
+{% openapi-operation spec="otari-openapi-spec-preview" path="/api/v1/organizations/me/member-invitations/{invitation_id}/resend" method="post" %}
 [OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
 {% endopenapi-operation %}
 
@@ -64,19 +68,11 @@
 [OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
 {% endopenapi-operation %}
 
+{% openapi-operation spec="otari-openapi-spec-preview" path="/api/v1/organizations/me/members/{organization_member_id}/restore" method="post" %}
+[OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
+{% endopenapi-operation %}
+
 {% openapi-operation spec="otari-openapi-spec-preview" path="/api/v1/organizations/me/memberships" method="get" %}
-[OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
-{% endopenapi-operation %}
-
-{% openapi-operation spec="otari-openapi-spec-preview" path="/api/v1/organizations/me/pending-memberships" method="get" %}
-[OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
-{% endopenapi-operation %}
-
-{% openapi-operation spec="otari-openapi-spec-preview" path="/api/v1/organizations/me/pending-memberships/{organization_member_id}/accept" method="post" %}
-[OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
-{% endopenapi-operation %}
-
-{% openapi-operation spec="otari-openapi-spec-preview" path="/api/v1/organizations/me/pending-memberships/{organization_member_id}/decline" method="post" %}
 [OpenAPI otari-openapi-spec-preview](https://raw.githubusercontent.com/njbrake/otari/gitbook-docs-preview/api/openapi.json)
 {% endopenapi-operation %}
 

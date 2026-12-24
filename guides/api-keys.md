@@ -24,6 +24,17 @@ use an access token instead: see [Read Otari from your agent](read-otari-from-yo
 
 The key is made in the workspace selected in the top-left corner.
 
+A self-hosted deployment can limit how long a key may live. Where the operator
+sets `max_api_key_lifetime_days` (see [Configuration](https://docs.otari.ai/self-hosting/configuration)), a new
+key needs an expiry no later than that many days after it is made, and the
+**Expires** field says which date that is. An edit may move a key's expiry up to
+the same date, measured from the key's creation, and cannot clear it. A key made
+before the limit with a later expiry may only move it earlier. A key with no
+expiry may keep none, or be given one no later than that many days from now, as
+a new key may. Renaming a key, or any edit that leaves its expiry as it is,
+works on every key. The API refuses any other expiry with 400, naming the
+latest one allowed; it never picks a date itself.
+
 **Access**, under **More options**, sets what the key may call: one checkbox
 per scope, grouped by area. Models, Tools and MCP are shown; Files, Batches,
 Coding agents, Usage, and End users on a service key are under **Advanced
@@ -50,6 +61,23 @@ budget of its own:
 The key's owner's budget still applies too. The page's **Budget** column shows
 each key's own limit and how often it resets, and the key's row menu shows its
 spend this period against it. See [Budgets](budgets.md).
+
+## Keys made by `otari setup`
+
+[`otari setup`](setup-coding-tools.md) asks for a key through the browser, as the
+`otari-cli` app. The key appears on the **API keys** page like any app key, named
+`Otari CLI (OAuth)` (see [Connect an app with OAuth](https://docs.otari.ai/self-hosting/oauth-apps)). Revoke it
+there to disconnect the machine, or run `otari logout`.
+
+- The key holds the limit and lifetime you approved. `otari setup` only suggests
+  them, and the approval page lets you change both.
+- A key can lower its own limit. `otari limit <usd>` does it straight away, with no
+  browser when the key has the `usage:write` scope and the gateway supports it,
+  and sets one where there was none. Otherwise it asks for approval in the browser. Raising a limit needs a new
+  approval in the browser, and replaces the key.
+- When the limit is a budget the key shares with other keys or members, only an
+  admin can change it, on the [Budgets](budgets.md) page. Lowering it with
+  `otari limit` is refused with exit code 8; raising it goes to browser approval.
 
 ## Mismatched `user` fields
 
@@ -86,8 +114,8 @@ Through the API, this is the key's `reject_user_mismatch` field (`null`,
 ## Regenerate, disable or delete a key
 
 The **API keys** page lists the keys you can manage in the selected workspace,
-with each key’s state, when it was last used, when it expires, and what it spent
-this month. Switch workspaces in the top-left corner to see another workspace’s
+with each key's state, when it was last used, when it expires, and what it spent
+this month. Switch workspaces in the top-left corner to see another workspace's
 keys. If no workspace is selected, the page lists all keys available to you.
 
 The page opens on your own active keys. Above the list:
@@ -119,7 +147,7 @@ reach. Then it offers what you may do to it:
 A service key's menu also has **End users…** (see [End users](end-users.md)).
 Where the deployment lets organizations manage workload identity, an owner's,
 an admin's and the operator's menus have **Workload identity…** (see
-[Workload identity](https://docs.otari.ai/self-hosting/operations/workload-identity)).
+[Let a workload use a key without its secret](use-a-key-without-its-secret.md)).
 
 A key declared in a self-hosted deployment's config.yml behaves differently;
 see [What config.yml owns](https://docs.otari.ai/self-hosting/configuration#what-configyml-owns).
@@ -146,7 +174,7 @@ for usage import or other traffic you mean to observe without enforcing.
 
 A backend on Google Cloud, or behind another OpenID Connect issuer, can
 authenticate as a key with its platform identity token instead of the secret.
-See [Workload identity](https://docs.otari.ai/self-hosting/operations/workload-identity).
+See [Let a workload use a key without its secret](use-a-key-without-its-secret.md).
 
 ### Who manages which keys
 
@@ -173,9 +201,9 @@ Membership changes switch keys off:
 
 - Removing someone from a workspace or the organization switches off every key
   billed to them there. Only an operator can switch those back on.
-- An organization owner or admin reaches every workspace. Making them a member
-  or viewer of the organization switches off, in the same way, every key billed
-  to them in the workspaces they are not a member of.
+- An organization owner or admin is a member of every workspace. Making them a
+  member or viewer of the organization switches off, in the same way, every key
+  billed to them in the workspaces they were not added to by name.
 - Making someone a viewer switches off the keys they made for themselves,
   including one the [setup guide](https://docs.otari.ai/self-hosting/run-the-dashboard#the-setup-guide) gave
   them, and leaves alone keys an operator issued them. Promoted again, they can
@@ -185,7 +213,7 @@ Membership changes switch keys off:
 
 Overlapping role updates apply these rules to the member's latest committed role.
 
-The key routes are in the [OpenAPI specification](https://github.com/mozilla-ai/otari/blob/50bf123c25258d92f7dac338435e10d1a29ed571/docs/public/openapi.json).
+The key routes are in the [OpenAPI specification](https://github.com/mozilla-ai/otari/blob/5c6c496c136975737313d17adbe06f1c0c5a6d31/docs/public/openapi.json).
 
 ### What a key sends
 
@@ -267,6 +295,8 @@ owner can do.
 | `files:write` | Upload and delete files |
 | `batches:read` | List batches and read their results |
 | `batches:write` | Create and cancel batches |
+| `vector-stores:read` | List and read the vector stores the key reaches (shared ones, and its user's private ones) and the files attached to them, and [search](https://docs.otari.ai/reference/gateway/vector-stores#search) them with `files:read` and `inference:run` as well |
+| `vector-stores:write` | Create vector stores, change and delete the ones the key reaches, and attach and remove their files. Deleting deletes the chunks in the workspace's vector database |
 | `web:search` | Search the web, directly or by declaring a search in a model call |
 | `web:fetch` | Fetch a web page, directly or by declaring a fetch in a model call |
 | `code:execute` | Run code, directly or by declaring a code run in a model call. Resuming a held container needs `files:read` as well |
@@ -275,7 +305,7 @@ owner can do.
 | `telemetry:write` | Send OpenTelemetry traces, logs and metrics |
 | `agents:write` | Coding-agent hooks and subagent model recommendations |
 | `usage:read` | Read its own budget, usage and request records |
-| `usage:write` | Report usage it observed elsewhere |
+| `usage:write` | Report usage it observed elsewhere, and lower its own spending limit |
 | `metrics:read` | Scrape `/metrics` where `metrics_require_api_key` is set. Only an operator may grant it, since the metrics cover every organization |
 | `end-users:read` | List its end users and their budgets (service keys only) |
 | `end-users:write` | Create, move and block its end users (service keys only) |
@@ -317,7 +347,7 @@ answer rather than the caller's. A call that attaches a stored file by its
 container, because the container still holds what earlier runs staged into it.
 A key without `files:read` can still open a fresh container; only resuming an
 existing one is refused. The master key holds
-every scope. Each operation in the [OpenAPI specification](https://github.com/mozilla-ai/otari/blob/50bf123c25258d92f7dac338435e10d1a29ed571/docs/public/openapi.json)
+every scope. Each operation in the [OpenAPI specification](https://github.com/mozilla-ai/otari/blob/5c6c496c136975737313d17adbe06f1c0c5a6d31/docs/public/openapi.json)
 lists the scope it asks of every caller in `x-otari-key-scopes`, empty where
 every key may call it. A scope a request needs only for something it asked for,
 such as `files:read` for a `file_id` or a container, is named in this page

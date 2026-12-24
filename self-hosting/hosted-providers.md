@@ -48,7 +48,8 @@ models privately: a client encrypts each request for Tinfoil's attested enclave
 and sends it through Otari's relay, and a plain request never reaches it. The
 provider's page shows **Private inference**, and its models are listed as
 private offerings. This follows from the provider, not from a setting; see
-[Private inference with Tinfoil](https://docs.otari.ai/guides/build/private-inference-with-tinfoil).
+[Private inference with Tinfoil](https://docs.otari.ai/guides/build/private-inference-with-tinfoil). Adding its
+key offers the models Tinfoil lists, as for any other provider.
 
 ### Zero data retention
 
@@ -94,7 +95,7 @@ where a past request went is never rewritten.
 
 It is not the same as [supported countries](configuration.md#supported-countries),
 which says where requests may come *from*. A workspace can list the data
-locations it accepts (**Allowed data locations** on its Providers tab, or
+locations it accepts (**Allowed data locations** on its **Model & provider access** page, or
 `allowed_data_locations` on `/api/v1/workspaces/{workspace_id}/provider-policy`):
 
 - A region is used only when its location is on the list. `EU` admits each
@@ -451,8 +452,9 @@ preview does. With `default_pricing` off, only an
 
 ### Workspace access
 
-On a workspace's **Providers** tab (**Organization settings**, then **Workspaces**),
-an organization or workspace owner or admin can switch a hosted provider off
+On a workspace's **Model & provider access** page (account menu, then
+**Settings**, then **Workspace**; or, for another workspace, its tab under
+**Organization** → **Workspaces**), an organization or workspace owner or admin can switch a hosted provider off
 for that workspace or narrow it to some of its models. Workspace members can
 read the setting.
 
@@ -672,8 +674,9 @@ steps of moving a deployment, see [Upgrading](#upgrading).
 
 ## The Hosted providers page
 
-The Hosted providers page is in the deployment view, opened from the account
-menu, and is listed only for a deployment operator. It lists the providers;
+The Hosted providers page is opened from the account menu, then **Settings**,
+then **Deployment** → **Hosted providers**, and is listed only for a deployment
+operator. It lists the providers;
 each provider's settings and models are on a page of its own.
 
 ### The list
