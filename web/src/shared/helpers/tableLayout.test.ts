@@ -44,6 +44,17 @@ describe("readTableLayout", () => {
     }
   })
 
+  it("hides the default hidden columns until a layout is stored", () => {
+    const initial = readTableLayout(null, COLUMNS, ["time"])
+    expect(initial).toEqual({ widths: {}, hidden: ["time"] })
+    expect(isCustomLayout(initial, ["time"])).toBe(false)
+
+    const saved = tableLayoutDocument({ widths: {}, hidden: [] })
+    const layout = readTableLayout(saved, COLUMNS, ["time"])
+    expect(layout.hidden).toEqual([])
+    expect(isCustomLayout(layout, ["time"])).toBe(true)
+  })
+
   it("drops what it cannot use and keeps the rest", () => {
     const layout = readTableLayout(
       {

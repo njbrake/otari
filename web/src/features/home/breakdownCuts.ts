@@ -12,6 +12,7 @@ export type HomeCut =
   | "policies"
   | "workspaces"
   | "tools"
+  | "tasks"
 
 export interface HomeCutDef {
   value: HomeCut
@@ -22,7 +23,7 @@ export interface HomeCutDef {
   plural: string
   /** What an empty table says shows up in it once there is spend. */
   each: string
-  /** The summary breakdown the table reads; none for tools, which bill per call. */
+  /** The summary breakdown the table reads; none for tools, which bill per call, and tasks, read from receipts. */
   dimension?: BreakdownDimension
   /** The usage series' `group_by` the chart splits by; none where no series splits by it. */
   groupBy?: UsageGroupBy
@@ -117,6 +118,15 @@ export const HOME_CUTS: Record<HomeCut, HomeCutDef> = {
     noun: "Tool",
     plural: "tools",
     each: "tool a request runs",
+    to: "/requests",
+  },
+  // One Git branch of one repository, drawn by `ReceiptsBreakdown`.
+  tasks: {
+    value: "tasks",
+    label: "Tasks",
+    noun: "Task",
+    plural: "tasks",
+    each: "branch you work on",
     to: "/requests",
   },
 }

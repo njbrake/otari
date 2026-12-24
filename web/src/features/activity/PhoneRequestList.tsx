@@ -2,6 +2,7 @@ import type { UsageEntry } from "@/client"
 import { Button } from "@/design-system/actions/Button"
 import { EmptyMessage } from "@/design-system/feedback/EmptyMessage"
 import { Skeleton } from "@/design-system/feedback/Skeleton"
+import { Collection } from "@/design-system/layout/Collection"
 import { PhoneRow } from "./PhoneRow"
 import { PHONE_BATCH } from "./requestGroups"
 
@@ -46,8 +47,8 @@ export function PhoneRequestList({
     )
   }
   return (
-    <div className="flex flex-col">
-      <ul aria-label="Activity log" className="-mx-4 my-0 list-none p-0">
+    <>
+      <Collection as="ul" label="Activity log">
         {rows.map((entry) => (
           <li key={entry.id}>
             <PhoneRow
@@ -58,9 +59,9 @@ export function PhoneRequestList({
             />
           </li>
         ))}
-      </ul>
+      </Collection>
       {onMore ? (
-        <div className="pt-4 pb-6">
+        <div>
           <Button
             fullWidth
             className="min-h-11"
@@ -71,6 +72,6 @@ export function PhoneRequestList({
           </Button>
         </div>
       ) : null}
-    </div>
+    </>
   )
 }

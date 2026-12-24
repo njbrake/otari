@@ -161,6 +161,7 @@ _UNGATED_ROUTERS: dict[str, str] = {
     "search.router": _DATA_PLANE,
     # Its attestation relay is public, as Tinfoil's SDKs fetch the bundle with no credential.
     "tinfoil.router": _DATA_PLANE,
+    "vector_stores.router": _DATA_PLANE,
     "videos.router": _DATA_PLANE,
     "auth_oauth.router": _PUBLIC_AUTH,
     "auth_password_reset.router": _PUBLIC_AUTH,
@@ -177,6 +178,7 @@ _UNGATED_ROUTERS: dict[str, str] = {
     "identity_apps.public_router": "registered app metadata is public; exchanging a grant requires its S256 PKCE proof",
     "bootstrap.router": "unauthenticated on purpose: read before a browser knows whether to sign in",
     "health.router": "unauthenticated liveness and readiness",
+    "worker_health.router": "the same unauthenticated probes, on a process that only ingests",
     "metrics.router": (
         "the Prometheus scrape: open by default, and checked per route for the master key or a metrics:read key "
         "where metrics_require_api_key is set"

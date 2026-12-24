@@ -12,12 +12,8 @@ import { Tooltip } from "@/design-system/overlays/Tooltip"
 import { HarnessMark } from "@/shared/components/marks/BrandMark"
 import { PeekPanel, ResizeHandle } from "@/shared/components/PeekPanel"
 import { hasHarnessMark, hasLanguageMark } from "@/shared/helpers/brandMarkKeys"
-import {
-  formatCost,
-  formatNumber,
-  formatPct,
-  formatSpend,
-} from "@/shared/helpers/format"
+import { formatMoney, formatNumber, formatPct } from "@/shared/helpers/format"
+import { agentContext } from "./agentPrompt"
 import { CostCard } from "./CostCard"
 import { ExplainCard } from "./ExplainCard"
 import type { NoInput } from "./explain"
@@ -35,6 +31,8 @@ import { LogView } from "./LogView"
 import { NavHeader, type NavView } from "./NavHeader"
 import { NoInputNote } from "./NoInputNote"
 import { OBSERVATION_TYPES, type TypeKey, TypeMark } from "./observationTypes"
+import { readRememberedNavView, rememberNavView } from "./rememberedTraceView"
+import { SearchChargeCard, SearchChargeLinesCard } from "./SearchChargeCard"
 import type { SessionStats } from "./sessionStats"
 import { TraceTimelineView } from "./TraceTimelineView"
 import { TraceTreeView } from "./TraceTreeView"
@@ -188,10 +186,20 @@ function Attributes({
     ],
     [
       "Total cost",
-      observation.cost != null ? formatCost(observation.cost) : undefined,
+      observation.cost != null ? formatMoney(observation.cost) : undefined,
     ],
-    ["Start", formatRelativeTime(observation.startMs, true)],
-    ["Duration", formatDuration(observation.endMs - observation.startMs)],
+    [
+      "Start",
+      observation.timing === "unavailable"
+        ? undefined
+        : formatRelativeTime(observation.startMs, true),
+    ],
+    [
+      "Duration",
+      observation.timing === "unavailable"
+        ? "Timing unavailable"
+        : formatDuration(observation.endMs - observation.startMs),
+    ],
     ["ID", observation.id],
     ["Trace ID", trace.id],
     ...Object.entries(observation.metadata ?? {}),
@@ -314,7 +322,7 @@ export function TracePeek({
   const [tab, setTab] = useState<PeekTab>("preview")
   const [format, setFormat] = useState<Format>("formatted")
   const [navFraction, setNavFraction] = useState(NAV_DEFAULT_FRACTION)
-  const [navView, setNavView] = useState<NavView>("tree")
+  const [navView, setNavView] = useState<NavView>(readRememberedNavView)
   const [navCollapsed, setNavCollapsed] = useState(false)
   const [navQuery, setNavQuery] = useState("")
   // The rows a person opened or closed, against the default below, so a tool
@@ -358,6 +366,17 @@ export function TracePeek({
   }
   const showTree = () =>
     setSelection({ traceId: trace.id, id: selectedId, isDetailShown: false })
+  // Lives here, not in the chart, which unmounts while a call it opened is shown.
+  const [cacheCall, setCacheCall] = useState<{
+    traceId: string
+    spanId: string
+  } | null>(null)
+  const cacheCallId = cacheCall?.traceId === trace.id ? cacheCall.spanId : null
+  // Child effects run first, so the chart reads this before it is cleared.
+  const [isReturning, setIsReturning] = useState(false)
+  useEffect(() => {
+    if (isReturning) setIsReturning(false)
+  }, [isReturning])
   const observation =
     trace.observations.find((o) => o.id === selectedId) ?? null
   const gates = trace.gateway?.gates ?? []
@@ -460,10 +479,16 @@ export function TracePeek({
     ? {
         name: observation.name,
         type: observation.type,
-        timestamp: new Date(
-          Date.parse(trace.timestamp) + observation.startMs,
-        ).toISOString(),
-        latencyMs: observation.endMs - observation.startMs,
+        timestamp:
+          observation.timing === "unavailable"
+            ? ""
+            : new Date(
+                Date.parse(trace.timestamp) + observation.startMs,
+              ).toISOString(),
+        latencyMs:
+          observation.timing === "unavailable"
+            ? undefined
+            : observation.endMs - observation.startMs,
         totalCost: observation.cost ?? 0,
         promptTokens: observation.promptTokens ?? 0,
         completionTokens: observation.completionTokens ?? 0,
@@ -580,7 +605,9 @@ export function TracePeek({
           </h2>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-mono-caption text-muted">
-          <span>{formatTraceTimestamp(shown.timestamp, true)}</span>
+          {shown.timestamp ? (
+            <span>{formatTraceTimestamp(shown.timestamp, true)}</span>
+          ) : null}
           {!observation && trace.harness ? (
             <span>
               {trace.clientVersion
@@ -591,15 +618,18 @@ export function TracePeek({
           {/* Until the spans arrive there is nothing to measure, unless the
               list row said. */}
           {loaded || trace.listed ? (
-            <span>{formatDuration(shown.latencyMs)}</span>
+            <span>
+              {shown.latencyMs === undefined
+                ? "Timing unavailable"
+                : formatDuration(shown.latencyMs)}
+            </span>
           ) : null}
           {shown.totalCost > 0 ? (
-            // A session's spend reads in cents, as At a glance says it; a
-            // span's own cost keeps the four places its row shows.
             <span>
-              {observation
-                ? formatCost(shown.totalCost)
-                : formatSpend(shown.totalCost)}
+              {formatMoney(shown.totalCost)}
+              {!observation && trace.gateway?.servedBy?.unpriced
+                ? ` · ${formatNumber(trace.gateway.servedBy.unpriced)} unpriced`
+                : null}
             </span>
           ) : null}
           {shown.totalTokens > 0 ? (
@@ -744,10 +774,15 @@ export function TracePeek({
                   )
                 }
                 view={navView}
-                onViewChange={setNavView}
+                onViewChange={(view) => {
+                  setNavView(view)
+                  rememberNavView(view)
+                }}
               />
               {navCollapsed ? null : navView === "tree" ? (
-                <div className="min-h-0 flex-1 overflow-auto">
+                // The resize handle straddles the pane border and covers 6px inside it;
+                // keep the scrollbar left of the handle so it stays grabbable.
+                <div className="min-h-0 flex-1 overflow-auto md:mr-2">
                   <TraceTreeView
                     trace={trace}
                     selectedId={observation?.id ?? null}
@@ -789,7 +824,7 @@ export function TracePeek({
               />
             </div>
             <div
-              className={`min-w-0 flex-1 flex-col gap-4 overflow-auto p-4 md:flex md:min-w-[22.5rem] ${
+              className={`min-w-0 flex-1 flex-col gap-4 overflow-auto otari-gutter py-4 md:flex md:min-w-[22.5rem] ${
                 isDetailShown ? "flex" : "hidden"
               }`}
             >
@@ -799,26 +834,49 @@ export function TracePeek({
                   Back to the spans
                 </Button>
               </div>
+              {observation && trace.gateway ? (
+                <div className="-mx-4 -mt-4 border-b border-border px-2 py-1 max-md:hidden">
+                  <Button
+                    size="sm"
+                    onPress={() => {
+                      setIsReturning(true)
+                      setSelectedId(null)
+                    }}
+                  >
+                    <FiChevronLeft aria-hidden="true" className="size-4" />
+                    Back to the session
+                  </Button>
+                </div>
+              ) : null}
               {activeTab === "attributes" && observation ? (
                 <Attributes trace={trace} observation={observation} />
               ) : !observation && trace.gateway ? (
                 <GatewayPanel
                   gateway={trace.gateway}
-                  startedAt={trace.timestamp}
+                  trace={trace}
                   onSelect={reveal}
+                  cacheCallId={cacheCallId}
+                  onCacheCallChange={(spanId) =>
+                    setCacheCall({ traceId: trace.id, spanId })
+                  }
+                  isReturning={isReturning}
                 />
               ) : observation?.gate ? (
                 <GateCard gate={observation.gate} />
               ) : observation ? (
                 <>
-                  {observation.requestGroupId ? (
+                  {observation.requestGroupId &&
+                  observation.timing !== "unavailable" ? (
                     <GatewayCall
+                      key={observation.id}
+                      context={agentContext(trace, observation)}
                       attemptId={observation.id}
                       requestGroupId={observation.requestGroupId}
                       startMs={
                         Date.parse(trace.timestamp) + observation.startMs
                       }
                       endMs={Date.parse(trace.timestamp) + observation.endMs}
+                      failure={observation.failure}
                       summary={
                         observation.explain ? (
                           <ExplainCard explanation={observation.explain} />
@@ -831,11 +889,23 @@ export function TracePeek({
                   {observation.estimate ? (
                     <CostCard cost={observation.estimate} />
                   ) : null}
+                  {observation.searchCharge ? (
+                    <SearchChargeCard charge={observation.searchCharge} />
+                  ) : null}
+                  {observation.searchChargeLines ? (
+                    <SearchChargeLinesCard
+                      lines={observation.searchChargeLines}
+                    />
+                  ) : null}
                   <PreviewBody
                     input={observation.input}
                     output={observation.output}
                     noInput={observation.noInput}
-                    statusMessage={observation.statusMessage}
+                    statusMessage={
+                      observation.failure && observation.requestGroupId
+                        ? undefined
+                        : observation.statusMessage
+                    }
                     level={observation.level}
                     format={format}
                   />

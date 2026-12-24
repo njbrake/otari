@@ -10,11 +10,16 @@ const EDGE_FADE_REM = 3
  *
  * A segment never shrinks and never wraps its label: a tab row that squeezed
  * would put the same control at two widths on one page, and a wrapped label
- * would break the row's height. The row scrolls instead.
+ * would break the row's height. The row scrolls instead. 44px tall below `md`,
+ * the touch floor, like `Segmented`.
+ *
+ * The `gap` spaces a tab's parts on screen, since a flex container does not
+ * render the whitespace-only text node between two children. Keep that text
+ * space anyway when a label sits beside a count: it is what text content and
+ * the accessible name read as `Gates · 1 blocked`.
  */
 export function tabClassName(isActive: boolean): string {
-  // 44px tall on a phone, as a segment is, and dense from `md` up.
-  return `min-h-11 shrink-0 px-2.5 md:min-h-0 py-[0.3125rem] text-sm whitespace-nowrap transition-colors motion-reduce:transition-none aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${
+  return `inline-flex min-h-11 shrink-0 items-center justify-center gap-1 px-2.5 py-[0.3125rem] text-sm whitespace-nowrap max-md:min-w-11 md:min-h-0 transition-colors motion-reduce:transition-none aria-disabled:cursor-not-allowed aria-disabled:opacity-50 ${
     isActive
       ? "bg-surface-subtle text-foreground"
       : "text-muted not-aria-disabled:hover:text-foreground"

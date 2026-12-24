@@ -1,5 +1,9 @@
 import type { NameTraffic, StepOutcome } from "@/client"
-import { SettingsGroup } from "@/design-system/layout/SettingsGroup"
+import { DataTable, type DataTableColumn } from "@/design-system/data/DataTable"
+import {
+  SettingsBlock,
+  SettingsGroup,
+} from "@/design-system/layout/SettingsGroup"
 import { formatCount } from "@/shared/helpers/format"
 import { SentByCell, selectorText } from "./PolicyCells"
 import type { RoutingRow } from "./policyModel"
@@ -44,6 +48,60 @@ function isFixedOrder(row: RoutingRow): boolean {
   )
 }
 
+/** What each target did, with its place in the plan where that is the same for every request. */
+function targetColumns(row: RoutingRow): DataTableColumn<StepOutcome>[] {
+  return [
+    ...(isFixedOrder(row)
+      ? [
+          {
+            id: "tried",
+            header: "Tried",
+            cell: (step: StepOutcome) => (
+              <span className="tabular-nums text-muted">{step.position}</span>
+            ),
+          },
+        ]
+      : []),
+    {
+      id: "target",
+      header: "Target",
+      isRowHeader: true,
+      cell: (step) => (
+        <span title={step.target}>{selectorText(step.target)}</span>
+      ),
+    },
+    {
+      id: "role",
+      header: "Role",
+      cell: (step) => (
+        <span className="text-muted">{roleLabel(step, row)}</span>
+      ),
+    },
+    {
+      id: "served",
+      header: "Served",
+      align: "end",
+      cell: (step) => (
+        <span className="tabular-nums text-muted">
+          {formatCount(step.served)}
+        </span>
+      ),
+    },
+    {
+      id: "failed",
+      header: "Failed",
+      align: "end",
+      cell: (step) => (
+        <span
+          className={`tabular-nums ${step.failed > 0 ? "text-warning" : "text-muted"}`}
+        >
+          {formatCount(step.failed)}
+        </span>
+      ),
+    },
+  ]
+}
+
 /**
  * A policy's or an alias's last 30 days: how many requests it took, which keys sent them,
  * and what each target did, served or failed and handed on, by the role the
@@ -60,17 +118,16 @@ export function PolicyTraffic({
   isPending: boolean
 }) {
   const summary = trafficForRow(row, traffic)
-  const showsOrder = isFixedOrder(row)
   return (
     <SettingsGroup title="Last 30 days">
-      {isPending ? (
-        <p className="text-caption">
-          Reading this {row.kind === "alias" ? "alias" : "policy"}’s traffic…
-        </p>
-      ) : summary.requests === 0 ? (
-        <p className="text-caption">No requests sent under this name.</p>
-      ) : (
-        <div className="flex flex-col gap-3">
+      <SettingsBlock>
+        {isPending ? (
+          <p className="text-caption">
+            Reading this {row.kind === "alias" ? "alias" : "policy"}’s traffic…
+          </p>
+        ) : summary.requests === 0 ? (
+          <p className="text-caption">No requests sent under this name.</p>
+        ) : (
           <dl className="grid grid-cols-[8rem_minmax(0,1fr)] gap-y-1 text-sm">
             <dt className="text-subtle">Requests</dt>
             <dd className="tabular-nums">{formatCount(summary.requests)}</dd>
@@ -79,63 +136,18 @@ export function PolicyTraffic({
               <SentByCell sentBy={summary.sentBy} />
             </dd>
           </dl>
-          <table className="text-sm">
-            <caption className="sr-only">What each target did</caption>
-            <thead>
-              <tr className="text-left text-overline">
-                {showsOrder ? (
-                  <th scope="col" className="py-1 pr-4 font-normal">
-                    Tried
-                  </th>
-                ) : null}
-                <th scope="col" className="py-1 pr-6 font-normal">
-                  Target
-                </th>
-                <th scope="col" className="py-1 pr-6 font-normal">
-                  Role
-                </th>
-                <th scope="col" className="py-1 pr-6 text-right font-normal">
-                  Served
-                </th>
-                <th scope="col" className="py-1 text-right font-normal">
-                  Failed
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {summary.steps.map((step) => (
-                <tr
-                  key={`${step.role}:${step.router ?? ""}:${step.target}`}
-                  className="border-t border-border-subtle"
-                >
-                  {showsOrder ? (
-                    <td className="py-1.5 pr-4 tabular-nums text-muted">
-                      {step.position}
-                    </td>
-                  ) : null}
-                  <td
-                    className="py-1.5 pr-6 text-foreground"
-                    title={step.target}
-                  >
-                    {selectorText(step.target)}
-                  </td>
-                  <td className="py-1.5 pr-6 text-muted">
-                    {roleLabel(step, row)}
-                  </td>
-                  <td className="py-1.5 pr-6 text-right tabular-nums text-muted">
-                    {formatCount(step.served)}
-                  </td>
-                  <td
-                    className={`py-1.5 text-right tabular-nums ${step.failed > 0 ? "text-warning" : "text-muted"}`}
-                  >
-                    {formatCount(step.failed)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+        )}
+      </SettingsBlock>
+      {!isPending && summary.requests > 0 ? (
+        <DataTable
+          ariaLabel="What each target did"
+          columns={targetColumns(row)}
+          rows={summary.steps}
+          getRowKey={(step) =>
+            `${step.role}:${step.router ?? ""}:${step.target}`
+          }
+        />
+      ) : null}
     </SettingsGroup>
   )
 }

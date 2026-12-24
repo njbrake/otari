@@ -24,6 +24,7 @@ on:
       - 'cli/**'
       - 'any-search/**'
       - 'any-fetch/**'
+      - 'any-vector/**'
       # The suite boots the gateway through `uv run otari serve`, so its
       # dependency resolution is part of what has to still work.
       - 'pyproject.toml'
@@ -37,14 +38,16 @@ on:
       - 'cli/**'
       - 'any-search/**'
       - 'any-fetch/**'
+      - 'any-vector/**'
       - 'pyproject.toml'
       - 'uv.lock'
       - '.github/workflows/otari-dashboard-parity.yml'
   workflow_dispatch:
 
 jobs:
-  # Two jobs over a gateway each, run side by side: the docs flows take as long
-  # as every other flow together, and need only the seed, not the parity specs.
+  # A job over a gateway each, run side by side: the docs flows take as long as
+  # every other flow together, and need only the seed, not the parity specs. The
+  # line check (web/design/lines.md) measures every route and needs its own rows.
   e2e:
     name: e2e (${{ matrix.suite }})
     runs-on: ubuntu-latest
@@ -57,8 +60,26 @@ jobs:
         include:
           - suite: flows
             browsers: chromium webkit
+          - suite: lines
+            browsers: chromium
           - suite: docs
             browsers: chromium
+
+    # The deployment the suite boots sends invitation mail, because an invitation
+    # proves its address by reaching that mailbox and invitations are the only way
+    # a second account reaches it. This holds what it sends and delivers it to
+    # nobody, and the specs read each token out of its inbox. The image is the one
+    # docker-compose.yml's `mail` profile carries, so a laptop and CI run the same
+    # sink. It accepts any credential, which is why nothing here sets one.
+    services:
+      mailpit:
+        image: docker.io/axllent/mailpit:v1.34.0
+        ports:
+          - 1025:1025
+          - 8025:8025
+        env:
+          MP_SMTP_AUTH_ACCEPT_ANY: "true"
+          MP_SMTP_AUTH_ALLOW_INSECURE: "true"
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,6 +88,8 @@ jobs:
 
     - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
       with:
+        version-file: pyproject.toml
+        resolution-strategy: lowest
         python-version: "3.14"
 
     - name: Install Python deps
@@ -106,7 +129,7 @@ jobs:
       working-directory: web
       run: pnpm exec vite build
 
-    # `pnpm run e2e` runs both suites in turn; web/src/e2eProjects.test.ts
+    # `pnpm run e2e` runs the suites in turn; web/src/e2eProjects.test.ts
     # checks that between them they name every project.
     - name: Run end-to-end tests
       working-directory: web

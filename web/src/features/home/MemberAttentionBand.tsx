@@ -1,5 +1,7 @@
 import { Link } from "@tanstack/react-router"
 import { Skeleton } from "@/design-system/feedback/Skeleton"
+import { Collection } from "@/design-system/layout/Collection"
+import { Section } from "@/design-system/layout/Section"
 import type { MemberAttention } from "@/features/home/memberHomeModel"
 import { Row, severityOf } from "@/features/home/TeamAttentionBand"
 
@@ -16,14 +18,14 @@ export function MemberAttentionBand({
   attention: MemberAttention
 }) {
   return (
-    <section aria-label="Needs attention" className="flex flex-col gap-2">
+    <Section aria-label="Needs attention">
       <h2 className="text-overline">Needs attention</h2>
       {attention.isLoading ? (
         <Skeleton className="h-5 w-[28rem] max-w-full" />
       ) : attention.quiet ? (
         <p className="text-sm text-muted">{attention.quiet}</p>
       ) : (
-        <ul className="flex flex-col border-t border-border">
+        <Collection as="ul">
           {attention.items.map((item) => (
             <Row
               key={item.id}
@@ -46,8 +48,8 @@ export function MemberAttentionBand({
               {text}
             </Row>
           ))}
-        </ul>
+        </Collection>
       )}
-    </section>
+    </Section>
   )
 }

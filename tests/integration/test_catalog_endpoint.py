@@ -24,7 +24,6 @@ from gateway.ports.model_provider_port import NO_ORGANIZATION
 from gateway.services import model_catalog_service as mcs
 from gateway.services.dashboard_session_service import SESSION_COOKIE_NAME, hash_session_token
 from gateway.services.model_discovery_service import get_model_cache
-from gateway.services.usage_and_telemetry import HeavyUsageReads
 from gateway.types.models_dev import parse_catalog, parse_catalog_v2
 
 from .conftest import build_test_client
@@ -35,6 +34,7 @@ from .hosted_port_helpers import HostedModelProvider, bind_model_provider
 _NEBIUS_GLM = "nebius:zai-org/GLM-5.3"
 _FIREWORKS_GLM = "fireworks:accounts/fireworks/models/glm-5p3"
 _NEBIUS_KIMI = "nebius:moonshotai/Kimi-K2.6"
+_GLM_WITH_SPEED = f"{API_ROOT}/catalog/models/z-ai/glm-5.3?include_speed=true"
 
 CATALOG: dict[str, Any] = {
     "nebius": {
@@ -602,9 +602,6 @@ def test_the_catalog_names_the_short_spellings_the_gateway_accepts(
     priced: TestClient, master_header: dict[str, str]
 ) -> None:
     """After the index is built, a row says its pinned spelling and the model says its id resolves."""
-    from typing import cast
-
-    from fastapi import FastAPI
 
     from gateway.services import catalog as selectors
     from gateway.services.provider_kwargs import resolve_provider_selector
@@ -635,24 +632,27 @@ def test_the_catalog_names_the_short_spellings_the_gateway_accepts(
         selectors.reset_selector_index()
 
 
-def test_a_visitor_reads_the_catalog_only_while_it_is_public(
-    catalog_client: TestClient, public_client: TestClient, master_header: dict[str, str]
-) -> None:
-    # Off (the default): a visitor is refused as before.
+def test_a_visitor_cannot_read_the_private_catalog(catalog_client: TestClient) -> None:
     assert catalog_client.get(f"{API_ROOT}/catalog/models").status_code in (
         status.HTTP_401_UNAUTHORIZED,
         status.HTTP_403_FORBIDDEN,
     )
 
+    for path in ("/catalog/providers", "/catalog/providers/nebius"):
+        refused = catalog_client.get(f"{API_ROOT}{path}")
+        assert refused.status_code == status.HTTP_401_UNAUTHORIZED, refused.text
+
+
+def test_a_visitor_reads_the_public_catalog(public_client: TestClient, master_header: dict[str, str]) -> None:
     _price(public_client, master_header, _NEBIUS_GLM, 0.5, 2.0)
     body = _get(public_client, f"{API_ROOT}/catalog/models")
     assert [model["id"] for model in body["models"]] == ["z-ai/glm-5.3"]
-    detail = _get(public_client, f"{API_ROOT}/catalog/models/z-ai/glm-5.3")
+    detail = _get(public_client, _GLM_WITH_SPEED)
     offering = detail["offerings"][0]
     assert offering["credential"] == "deployment"
     assert offering["price_source"] == "deployment"
-    # A visitor has no organization, so nothing of a tenant's is rolled up.
-    assert offering["usage_30d"] is None
+    # A visitor has no organization, so nothing of a tenant's is read, even asked for.
+    assert offering["speed_7d"] is None
 
     # A credential that is present and wrong is still a wrong credential.
     with patch.object(mcs, "_fallback", return_value=parse_catalog(CATALOG)):
@@ -689,7 +689,6 @@ def test_a_visitor_reads_the_deployments_own_instances(
     offering = detail["offerings"][0]
     assert offering["credential"] == "deployment"
     assert offering["price_source"] == "deployment"
-    assert offering["usage_30d"] is None
 
 
 def test_a_visitor_reads_the_hosted_models_too(
@@ -715,7 +714,6 @@ def test_a_visitor_reads_the_hosted_models_too(
     offering = next(offering for offering in detail["offerings"] if offering["selector"] == "groq:glm-5.3")
     assert offering["credential"] == "hosted"
     assert offering["price_source"] == "deployment"
-    assert offering["usage_30d"] is None
     # Asked for what an organization no restriction names reaches, never for
     # somebody's organization and never for the deployment's own view.
     assert set(model_provider.asked_for) == {NO_ORGANIZATION}
@@ -773,98 +771,6 @@ def test_a_visitor_is_throttled_on_the_catalogs_own_budget(
         assert signed_in.status_code == status.HTTP_200_OK
 
 
-def test_a_signed_in_caller_sees_their_own_usage_of_an_offering(
-    priced: TestClient, master_header: dict[str, str], db_session_factory: Callable[[], Session]
-) -> None:
-    """The listed rate is what a token costs; this is what the tokens cost."""
-    from sqlmodel import select
-
-    from gateway.models.tenancy import Workspace
-    from gateway.models.usage import UsageLog
-
-    # The master key acts in the default workspace, which boot provisioned.
-    assert priced.get(f"{API_ROOT}/organizations/me", headers=master_header).status_code == status.HTTP_200_OK
-    session = db_session_factory()
-    try:
-        workspace_id = session.execute(select(Workspace.id)).scalars().first()
-        assert workspace_id is not None
-        for cached in (0, 800):
-            session.add(
-                UsageLog(
-                    workspace_id=workspace_id,
-                    timestamp=datetime.now(UTC) - timedelta(days=1),
-                    model="zai-org/GLM-5.3",
-                    provider="nebius",
-                    endpoint=f"{API_ROOT}/chat/completions",
-                    status="success",
-                    prompt_tokens=1000,
-                    completion_tokens=500,
-                    total_tokens=1500,
-                    cache_read_tokens=cached,
-                    cost=0.0015,
-                )
-            )
-        # Too old to count, and a failure that never billed.
-        session.add(
-            UsageLog(
-                workspace_id=workspace_id,
-                timestamp=datetime.now(UTC) - timedelta(days=45),
-                model="zai-org/GLM-5.3",
-                provider="nebius",
-                endpoint=f"{API_ROOT}/chat/completions",
-                status="success",
-                prompt_tokens=1_000_000,
-                completion_tokens=0,
-                total_tokens=1_000_000,
-                cost=1,
-            )
-        )
-        session.commit()
-    finally:
-        session.close()
-
-    body = _get(priced, f"{API_ROOT}/catalog/models/z-ai/glm-5.3", headers=master_header)
-    by_selector = {offering["selector"]: offering for offering in body["offerings"]}
-    usage = by_selector[_NEBIUS_GLM]["usage_30d"]
-    assert usage["requests"] == 2
-    assert usage["total_tokens"] == 3000
-    assert usage["cache_read_tokens"] == 800
-    assert usage["cache_hit_rate"] == 0.4
-    assert usage["spend_usd"] == 0.003
-    assert usage["effective_price_per_million"] == 1.0
-    assert by_selector[_FIREWORKS_GLM]["usage_30d"] is None
-
-    # A key reads its organization's usage only with the scope the usage routes require.
-    for scopes, reads_usage in ((["inference:run"], False), (["inference:run", "usage:read"], True)):
-        created = priced.post(f"{API_ROOT}/keys", json={"key_name": "reader", "scopes": scopes}, headers=master_header)
-        assert created.status_code == status.HTTP_200_OK, created.text
-        key_header = {"Authorization": f"Bearer {created.json()['key']}"}
-        body = _get(priced, f"{API_ROOT}/catalog/models/z-ai/glm-5.3", headers=key_header)
-        by_selector = {offering["selector"]: offering for offering in body["offerings"]}
-        assert (by_selector[_NEBIUS_GLM]["usage_30d"] is not None) is reads_usage
-
-
-def test_a_models_usage_waits_its_turn_among_the_heavy_usage_reads(
-    priced: TestClient, master_header: dict[str, str]
-) -> None:
-    """The 30-day usage is a grouped pass over usage rows, so it takes a turn like the usage summaries."""
-    state = cast(FastAPI, priced.app).state
-    state.heavy_usage_reads = HeavyUsageReads(0, wait_s=0.05)
-
-    with patch.object(mcs, "_fallback", return_value=parse_catalog(CATALOG)):
-        busy = priced.get(f"{API_ROOT}/catalog/models/z-ai/glm-5.3", headers=master_header)
-        # The list carries no usage, so it does not wait.
-        listed = priced.get(f"{API_ROOT}/catalog/models", headers=master_header)
-
-    assert busy.status_code == status.HTTP_503_SERVICE_UNAVAILABLE, busy.text
-    assert busy.json() == {"detail": "Usage reads are busy; try again shortly"}
-    assert listed.status_code == status.HTTP_200_OK, listed.text
-
-    state.heavy_usage_reads = HeavyUsageReads(1, wait_s=0.05)
-    _get(priced, f"{API_ROOT}/catalog/models/z-ai/glm-5.3", headers=master_header)
-    _get(priced, f"{API_ROOT}/catalog/models/z-ai/glm-5.3", headers=master_header)
-
-
 def test_a_signed_in_caller_sees_how_fast_each_offering_answered_them(
     priced: TestClient, master_header: dict[str, str], db_session_factory: Callable[[], Session]
 ) -> None:
@@ -916,7 +822,11 @@ def test_a_signed_in_caller_sees_how_fast_each_offering_answered_them(
     finally:
         session.close()
 
+    # Opt-in: a plain read leaves the usage rows alone.
     body = _get(priced, f"{API_ROOT}/catalog/models/z-ai/glm-5.3", headers=master_header)
+    assert all(offering["speed_7d"] is None for offering in body["offerings"])
+
+    body = _get(priced, _GLM_WITH_SPEED, headers=master_header)
     by_selector = {offering["selector"]: offering for offering in body["offerings"]}
     assert by_selector[_NEBIUS_GLM]["speed_7d"] == {
         "ttft_samples": 25,
@@ -934,9 +844,7 @@ def test_a_signed_in_caller_sees_how_fast_each_offering_answered_them(
         f"{API_ROOT}/keys", json={"key_name": "no-usage", "scopes": ["inference:run"]}, headers=master_header
     )
     assert created.status_code == status.HTTP_200_OK, created.text
-    body = _get(
-        priced, f"{API_ROOT}/catalog/models/z-ai/glm-5.3", headers={"Authorization": f"Bearer {created.json()['key']}"}
-    )
+    body = _get(priced, _GLM_WITH_SPEED, headers={"Authorization": f"Bearer {created.json()['key']}"})
     assert all(offering["speed_7d"] is None for offering in body["offerings"])
 
 
@@ -1121,13 +1029,7 @@ def test_a_configured_provider_offering_nothing_priced_is_not_listed(
     assert response.status_code == status.HTTP_404_NOT_FOUND, response.text
 
 
-def test_a_visitor_reads_the_providers_only_while_the_catalog_is_public(
-    catalog_client: TestClient, public_client: TestClient, master_header: dict[str, str]
-) -> None:
-    for path in ("/catalog/providers", "/catalog/providers/nebius"):
-        refused = catalog_client.get(f"{API_ROOT}{path}")
-        assert refused.status_code == status.HTTP_401_UNAUTHORIZED, refused.text
-
+def test_a_visitor_reads_the_public_providers(public_client: TestClient, master_header: dict[str, str]) -> None:
     _price(public_client, master_header, _NEBIUS_GLM, 0.5, 2.0)
     body = _get(public_client, f"{API_ROOT}/catalog/providers")
     assert [(provider["name"], provider["model_count"]) for provider in body["providers"]] == [("nebius", 1)]
@@ -1139,13 +1041,14 @@ def test_a_visitor_reads_the_providers_only_while_the_catalog_is_public(
 def linked_hosted_client(postgres_url: str, clean_database: None) -> Generator[TestClient]:
     mcs.clear_catalog_cache()
     hosted = {
+        "tinfoil": {"provider": "tinfoil", "api_key": "sk-fake", "models": ["gpt-oss-120b"]},
         "groq-eu": {
             "provider": "groq",
             "api_key": "sk-fake",
             "models": ["glm-5.3"],
             "terms_url": "https://groq.com/terms",
             "privacy_url": "https://groq.com/privacy",
-        }
+        },
     }
     try:
         yield from build_test_client(_config(postgres_url, public_catalog=True, hosted_providers=hosted))
@@ -1172,3 +1075,15 @@ def test_a_hosted_provider_carries_its_policy_links_to_a_visitor(
     detail = _get(linked_hosted_client, f"{API_ROOT}/catalog/providers/groq-eu")
     assert detail["terms_url"] == "https://groq.com/terms"
     assert [(model["id"], model["input_price"]) for model in detail["models"]] == [("z-ai/glm-5.3", 0.4)]
+
+
+def test_a_visitor_sees_tinfoil_without_its_private_models(
+    linked_hosted_client: TestClient, master_header: dict[str, str]
+) -> None:
+    bind_model_provider(linked_hosted_client, HostedModelProvider("tinfoil", models={"tinfoil": ["gpt-oss-120b"]}))
+    _price(linked_hosted_client, master_header, "tinfoil:gpt-oss-120b", 0.4, 1.6)
+    listed = _get(linked_hosted_client, f"{API_ROOT}/catalog/providers")
+    assert {row["name"]: row["model_count"] for row in listed["providers"]} == {"groq-eu": 0, "tinfoil": 0}
+    detail = _get(linked_hosted_client, f"{API_ROOT}/catalog/providers/tinfoil")
+    assert detail["models"] == []
+    assert detail["model_count"] == 0

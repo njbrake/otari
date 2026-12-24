@@ -5,6 +5,7 @@ import { Button } from "@/design-system/actions/Button"
 import { DataTable, type DataTableColumn } from "@/design-system/data/DataTable"
 import { EmptyMessage } from "@/design-system/feedback/EmptyMessage"
 import { Skeleton } from "@/design-system/feedback/Skeleton"
+import { Collection } from "@/design-system/layout/Collection"
 import { TableScrollFrame } from "@/design-system/layout/TableScrollFrame"
 import {
   formatLatency,
@@ -54,14 +55,14 @@ function GroupRow({
   const latency = formatLatency(group.latency_ms)
   const models = groupBy === "model" ? "" : describeTopModels(group)
   return (
-    <li className="border-border border-b last:border-b-0">
+    <li>
       <h3 className="m-0 text-title">
         <button
           type="button"
           aria-expanded={isOpen}
           aria-controls={panelId}
           onClick={onToggle}
-          className="flex min-h-11 w-full items-center gap-x-3 px-3 py-2.5 text-left transition-colors duration-150 ease-out hover:bg-surface-subtle focus-visible:otari-focus-ring motion-reduce:transition-none"
+          className="otari-gutter flex min-h-11 w-full items-center gap-x-3 py-2.5 text-left transition-colors duration-150 ease-out hover:bg-surface-subtle focus-visible:otari-focus-ring motion-reduce:transition-none"
         >
           <FiChevronRight
             aria-hidden="true"
@@ -119,7 +120,7 @@ function GroupRow({
               />
             </TableScrollFrame>
             {group.requests > GROUP_PREVIEW ? (
-              <div className="px-3">
+              <div className="otari-gutter">
                 <Button size="sm" variant="ghost" onPress={onShowAll}>
                   Show all {formatNumber(group.requests)}
                 </Button>
@@ -192,8 +193,8 @@ export function GroupedRequests({
     )
   }
   return (
-    <div className="flex flex-col gap-3">
-      <ul className="m-0 flex list-none flex-col border-border border-y p-0">
+    <>
+      <Collection as="ul">
         {groups.map((group) => {
           const id = groupId(group)
           const preview = previews.get(id)
@@ -214,7 +215,7 @@ export function GroupedRequests({
             />
           )
         })}
-      </ul>
+      </Collection>
       {onMore ? (
         <div>
           <Button size="sm" onPress={onMore} isPending={isFetchingMore}>
@@ -222,6 +223,6 @@ export function GroupedRequests({
           </Button>
         </div>
       ) : null}
-    </div>
+    </>
   )
 }

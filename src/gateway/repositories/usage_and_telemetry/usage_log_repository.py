@@ -26,7 +26,6 @@ from sqlalchemy import (
     null,
     or_,
     select,
-    true,
     union_all,
     update,
 )
@@ -37,12 +36,11 @@ from sqlalchemy import literal_column as sa_literal_column
 from sqlalchemy.dialects.postgresql import JSONB
 
 from gateway.core.metered_pricing import ChargeLine
+from gateway.core.sql import UsageScope as UsageScope
 from gateway.core.sql import (
-    WorkspaceIds,
     bucket_expr,
     canonical_bucket,
     dialect_name,
-    in_workspaces,
     match_any,
     utc_bound,
     utc_iso,
@@ -52,6 +50,7 @@ from gateway.core.usage import MIN_THROUGHPUT_TOKENS
 from gateway.models.usage import (
     PLAYGROUND_USAGE_ENDPOINT,
     SERVED_HERE_SLUG,
+    SIDE_CALL_ENDPOINTS,
     UsageLog,
     UsageRollup,
     UsageRollupDirtyHour,
@@ -82,6 +81,10 @@ from gateway.schemas.usage_and_telemetry import (
 # from, so counting it would count one request twice.
 _REQUEST_STATUSES = ("success", "error", "incomplete")
 
+# Bounds the bind parameters (a dozen a read) of one speed statement on an organization with many
+# workspaces.
+_SPEED_READS_PER_STATEMENT = 200
+
 
 def new_usage_row(
     *,
@@ -96,6 +99,8 @@ def new_usage_row(
     counts_toward_budget: bool,
     request_group_id: str,
     error_message: str | None = None,
+    error_code: str | None = None,
+    error_reason: str | None = None,
     status_code: int | None = None,
     cost: Decimal | None = None,
     prompt_tokens: int | None = None,
@@ -122,6 +127,8 @@ def new_usage_row(
         counts_toward_budget=counts_toward_budget,
         request_group_id=request_group_id,
         error_message=error_message,
+        error_code=error_code,
+        error_reason=error_reason,
         status_code=status_code,
         cost=cost,
         prompt_tokens=prompt_tokens,
@@ -199,20 +206,6 @@ class ServedTraffic:
     api_key_id: str | None
     requests: int
     fell_back: int
-    readable: bool = True
-    """Whether the reader may see whose requests these are, so which key sent them."""
-
-
-@dataclass(frozen=True)
-class TrafficReader:
-    """Whose requests a reader of routing traffic may see as someone's, and so which keys sent them.
-
-    Every row in ``everyone_in`` (``None``: every workspace read), and elsewhere
-    their own rows alone, by ``own_user_id``.
-    """
-
-    everyone_in: frozenset[uuid.UUID] | None
-    own_user_id: str | None
 
 
 @dataclass(frozen=True)
@@ -237,14 +230,6 @@ def _sent_name() -> ColumnElement[str | None]:
     return func.coalesce(UsageLog.requested_model, UsageLog.policy_name)
 
 
-def _readable(reader: TrafficReader) -> ColumnElement[bool]:
-    """Rows ``reader`` may see as someone's."""
-    if reader.everyone_in is None:
-        return true()
-    mine = UsageLog.user_id == reader.own_user_id if reader.own_user_id is not None else false()
-    return or_(UsageLog.workspace_id.in_(sorted(reader.everyone_in)), mine) if reader.everyone_in else mine
-
-
 @dataclass(frozen=True)
 class SpeedSample:
     """One served request's timings, read to describe how fast an offering answers.
@@ -258,20 +243,6 @@ class SpeedSample:
     ttft_ms: int | None
     latency_ms: int
     completion_tokens: int | None
-
-
-@dataclass(frozen=True)
-class UsageScope:
-    """The rows a read may cover, derived from the caller and never from a client filter.
-
-    ``workspaces`` is a set of workspace ids, or a subquery selecting them, and an
-    empty set covers nothing. ``None`` covers every workspace, and has to be passed:
-    no read reaches every tenant's rows by leaving the scope out. ``api_key_id``
-    narrows the scope to the rows one key wrote.
-    """
-
-    workspaces: WorkspaceIds | None
-    api_key_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -401,20 +372,6 @@ class KeyNameTraffic:
     """Whether routing recorded the name, so it named a policy or a catalog ID when sent."""
 
 
-@dataclass(frozen=True)
-class OfferingTraffic:
-    """The successful requests one provider instance served for one model id, and what they used."""
-
-    provider: str | None
-    model: str
-    requests: int
-    total_tokens: int
-    prompt_tokens: int
-    cache_read_tokens: int
-    spend: float
-
-
-# The columns a breakdown can group by, named by the summary's dimension vocabulary.
 _GROUP_COLUMNS: dict[str, str] = {
     "model": "model",
     "user": "user_id",
@@ -504,14 +461,8 @@ _ROLLUP_KEYS: tuple[str, ...] = (
 )
 
 
-def _scope_conditions(scope: UsageScope, columns: Any) -> list[ColumnElement[bool]]:
-    conditions: list[ColumnElement[bool]] = []
-    if scope.workspaces is not None:
-        # An empty set is a caller in no workspace yet: nothing was refused, there is simply nothing here.
-        conditions.append(in_workspaces(columns.workspace_id, scope.workspaces))
-    if scope.api_key_id is not None:
-        conditions.append(columns.api_key_id == scope.api_key_id)
-    return conditions
+def _columns_in(scope: UsageScope, columns: Any) -> list[ColumnElement[bool]]:
+    return scope.conditions(columns.workspace_id, columns.user_id, columns.api_key_id)
 
 
 def _key_conditions(
@@ -524,7 +475,7 @@ def _key_conditions(
     new filter goes here when the rollups keep its column, and in
     :func:`_row_only_conditions` otherwise.
     """
-    conditions = _scope_conditions(scope, columns)
+    conditions = _columns_in(scope, columns)
     if filters.workspace_id is not None:
         conditions.append(columns.workspace_id == filters.workspace_id)
     if filters.user_id:
@@ -606,11 +557,7 @@ def user_used_within(scope: UsageScope) -> Callable[[Any], Any] | None:
         return None
 
     def used(user_id: Any) -> Any:
-        return (
-            select(literal(1))
-            .where(UsageLog.user_id == user_id, *_scope_conditions(scope, UsageLog.__table__.c))
-            .exists()
-        )
+        return select(literal(1)).where(UsageLog.user_id == user_id, *_columns_in(scope, UsageLog.__table__.c)).exists()
 
     return used
 
@@ -667,7 +614,7 @@ def _row_only_conditions(filters: UsageFilters, dialect: str) -> list[ColumnElem
         # page lookup.
         conditions.append(match_any(UsageLog.request_group_id, filters.request_group_id))
     if filters.tool is not None:
-        conditions.append(_tool_used_expr(filters.tool))
+        conditions.append(_tool_used_expr(filters.tool, dialect))
     refine = filters.refine
     if refine.policy_name:
         conditions.append(match_any(UsageLog.policy_name, refine.policy_name))
@@ -677,8 +624,8 @@ def _row_only_conditions(filters: UsageFilters, dialect: str) -> list[ColumnElem
         conditions.append(UsageLog.policy_name.is_not(None) if refine.routed else UsageLog.policy_name.is_(None))
     if refine.tokens_gt is not None:
         conditions.append(
-            _billed_expr("total_input_tokens", UsageLog.prompt_tokens)
-            + _billed_expr("completion_tokens", UsageLog.completion_tokens)
+            billed_expr("total_input_tokens", UsageLog.prompt_tokens)
+            + billed_expr("completion_tokens", UsageLog.completion_tokens)
             > refine.tokens_gt
         )
     if refine.cost_gt is not None:
@@ -788,7 +735,7 @@ def _request_count_expr(status_filter: str | None = None) -> Any:
     return func.coalesce(func.sum(case((UsageLog.status != "absorbed", 1), else_=0)), 0)
 
 
-def _billed_expr(meter: str, fallback: Any) -> Any:
+def billed_expr(meter: str, fallback: Any) -> Any:
     """A per-row billed token meter, as a summable SQL expression.
 
     Providers disagree on whether cache tokens are counted inside
@@ -859,33 +806,52 @@ def _tool_unit_rate_expr(tool: str) -> Any:
     )
 
 
-def _tool_used_expr(tool: str) -> ColumnElement[bool]:
-    """Predicate for "this request ran a gateway tool".
+def _tool_namespace(dialect: str) -> ColumnElement[str]:
+    # The partial index and the speed query's statistics both need a literal key, even on a generic prepared plan.
+    key = sa_literal_column(f"'{TOOL_METER_NAMESPACE}'") if dialect == "postgresql" else TOOL_METER_NAMESPACE
+    return cast("ColumnElement[str]", UsageLog.billing_meters[key].as_string())
 
-    ``any`` tests the namespace itself so an MCP tool (whose name is supplied by the
-    caller's server and cannot be enumerated here) still matches. A specific name
-    indexes into the namespace. Both compile to the dialect's JSON extraction on
-    SQLite and PostgreSQL; neither is indexable, which is acceptable because every
-    activity query is already bounded by the indexed timestamp window.
-    """
+
+def _tool_used_expr(tool: str, dialect: str) -> ColumnElement[bool]:
+    # A named tool's nested path alone does not imply the partial index predicate to PostgreSQL.
     if tool == ANY_TOOL:
-        # ``.as_string()`` is load-bearing: an uncoerced JSON index compares with JSON
-        # semantics, where SQL NULL and JSON null are not the same thing, and
-        # ``IS NOT NULL`` then matches every row. Coercing to text makes a missing key
-        # read as SQL NULL on both SQLite and PostgreSQL.
-        namespace = UsageLog.billing_meters[TOOL_METER_NAMESPACE].as_string()
-        return cast("ColumnElement[bool]", namespace.is_not(None))
-    return cast("ColumnElement[bool]", _tool_calls_expr(tool).is_not(None))
+        return _tool_namespace(dialect).is_not(None)
+    billed = _tool_calls_expr(tool).is_not(None)
+    if dialect == "postgresql":
+        return and_(_tool_namespace(dialect).is_not(None), billed)
+    return cast("ColumnElement[bool]", billed)
 
 
-# The billed composition aggregates shared by the summary series, the grand
-# totals, and the grouped series, so all three reconcile by construction.
 def _billed_input_sum() -> Any:
-    return func.coalesce(func.sum(_billed_expr("total_input_tokens", UsageLog.prompt_tokens)), 0)
+    return func.coalesce(func.sum(billed_expr("total_input_tokens", UsageLog.prompt_tokens)), 0)
 
 
 def _billed_output_sum() -> Any:
-    return func.coalesce(func.sum(_billed_expr("completion_tokens", UsageLog.completion_tokens)), 0)
+    return func.coalesce(func.sum(billed_expr("completion_tokens", UsageLog.completion_tokens)), 0)
+
+
+def session_usage(filters: UsageFilters, scope: UsageScope, dialect: str) -> Subquery:
+    return (
+        select(
+            UsageLog.workspace_id.label("workspace_id"),
+            UsageLog.source_label.label("trace_id"),
+            UsageLog.timestamp.label("at"),
+            UsageLog.model.label("model"),
+            UsageLog.user_id.label("user_id"),
+            UsageLog.cost.label("cost"),
+            (
+                func.coalesce(billed_expr("total_input_tokens", UsageLog.prompt_tokens), 0)
+                + func.coalesce(billed_expr("completion_tokens", UsageLog.completion_tokens), 0)
+            ).label("tokens"),
+            case((UsageLog.status != "absorbed", 1), else_=0).label("requests"),
+        )
+        .where(
+            *usage_conditions(filters, scope, dialect),
+            UsageLog.source == SERVED_HERE_SLUG,
+            UsageLog.source_label.is_not(None),
+        )
+        .subquery("session_usage")
+    )
 
 
 # Past this many marked hours in a window, a read takes the whole window from the
@@ -918,10 +884,10 @@ def _row_measures() -> dict[str, Any]:
         "cache_write_tokens": UsageLog.cache_write_tokens,
         "cache_write_1h_tokens": UsageLog.cache_write_1h_tokens,
         "reasoning_tokens": UsageLog.reasoning_tokens,
-        "billed_input_tokens": _billed_expr("total_input_tokens", UsageLog.prompt_tokens),
-        "billed_output_tokens": _billed_expr("completion_tokens", UsageLog.completion_tokens),
-        "billed_cache_read_tokens": _billed_expr("cache_read_tokens", UsageLog.cache_read_tokens),
-        "billed_cache_write_tokens": _billed_expr("cache_write_tokens", UsageLog.cache_write_tokens),
+        "billed_input_tokens": billed_expr("total_input_tokens", UsageLog.prompt_tokens),
+        "billed_output_tokens": billed_expr("completion_tokens", UsageLog.completion_tokens),
+        "billed_cache_read_tokens": billed_expr("cache_read_tokens", UsageLog.cache_read_tokens),
+        "billed_cache_write_tokens": billed_expr("cache_write_tokens", UsageLog.cache_write_tokens),
         "latency_ms": UsageLog.latency_ms,
         "latency_count": case((UsageLog.latency_ms.is_not(None), 1), else_=0),
         "deployment_paid_cost": _deployment_paid_cost_expr(),
@@ -1049,10 +1015,10 @@ def _ordering(sort: UsageSort, order: SortOrder, names: tuple[Any, Any]) -> tupl
         "policy": func.lower(UsageLog.policy_name),
         # The API key's name, or the provenance source where no key made the row.
         "source": func.lower(func.coalesce(key_name, UsageLog.source)),
-        "input_tokens": _billed_expr("total_input_tokens", UsageLog.prompt_tokens),
-        "output_tokens": _billed_expr("completion_tokens", UsageLog.completion_tokens),
-        "tokens": _billed_expr("total_input_tokens", UsageLog.prompt_tokens)
-        + _billed_expr("completion_tokens", UsageLog.completion_tokens),
+        "input_tokens": billed_expr("total_input_tokens", UsageLog.prompt_tokens),
+        "output_tokens": billed_expr("completion_tokens", UsageLog.completion_tokens),
+        "tokens": billed_expr("total_input_tokens", UsageLog.prompt_tokens)
+        + billed_expr("completion_tokens", UsageLog.completion_tokens),
         "cost": UsageLog.cost,
         "latency": UsageLog.latency_ms,
         # A request served on a later attempt had an earlier one fail, so it ranks
@@ -1142,24 +1108,9 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
         return result.rowcount or 0
 
     async def served_traffic(
-        self,
-        *,
-        workspace_ids: Collection[uuid.UUID],
-        since: datetime,
-        reader: TrafficReader | None = None,
-        api_key_ids: Collection[str] | None = None,
+        self, *, scope: UsageScope, since: datetime, api_key_ids: Collection[str] | None = None
     ) -> list[ServedTraffic]:
-        """The requests served here since ``since`` in these workspaces, by name sent, offering reached and key.
-
-        One grouped read. Imported usage is left out, because it was never served
-        here. With a ``reader``, each group says whether that reader may see whose
-        requests they are, and ``api_key_ids`` narrows to those keys' rows among
-        the ones the reader may see so.
-        """
-        if not workspace_ids:
-            return []
-        readable = _readable(reader) if reader is not None else true()
-        readable_flag = case((readable, True), else_=False)
+        """Imported usage is left out, because it was never served here."""
         fell_back = func.sum(case((and_(UsageLog.status == "success", UsageLog.attempt_position > 1), 1), else_=0))
         sent = _sent_name()
         stmt = (
@@ -1168,20 +1119,19 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
                 UsageLog.model,
                 sent.label("sent"),
                 UsageLog.api_key_id,
-                readable_flag.label("readable"),
                 func.count().label("requests"),
                 func.coalesce(fell_back, 0).label("fell_back"),
             )
             .where(
-                UsageLog.workspace_id.in_(sorted(workspace_ids)),
+                *scope.conditions(UsageLog.workspace_id, UsageLog.user_id, UsageLog.api_key_id),
                 UsageLog.source == SERVED_HERE_SLUG,
                 UsageLog.status.in_(_REQUEST_STATUSES),
                 UsageLog.timestamp >= since,
             )
-            .group_by(UsageLog.provider, UsageLog.model, sent, UsageLog.api_key_id, readable_flag)
+            .group_by(UsageLog.provider, UsageLog.model, sent, UsageLog.api_key_id)
         )
         if api_key_ids is not None:
-            stmt = stmt.where(UsageLog.api_key_id.in_(sorted(api_key_ids)), readable)
+            stmt = stmt.where(UsageLog.api_key_id.in_(sorted(api_key_ids)))
         return [
             ServedTraffic(
                 provider=row.provider,
@@ -1190,7 +1140,6 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
                 api_key_id=row.api_key_id,
                 requests=int(row.requests),
                 fell_back=int(row.fell_back),
-                readable=bool(row.readable),
             )
             for row in (await self.db.execute(stmt)).all()
         ]
@@ -1203,60 +1152,61 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
         since: datetime,
         per_offering: int,
     ) -> list[SpeedSample]:
-        """The latest timings these workspaces' requests got from each offering, at most ``per_offering`` each.
-
-        ``offerings`` holds ``(selector, instance, model id)``: a row matches on the
-        instance and the model id, or, written before ``provider`` was recorded,
-        carries the whole selector in ``model``.
-
-        Only a request a routing plan's first candidate served counts, because its
-        timings start when the request arrived and a fallback's include the
-        attempts before it. So does only a request that ran no gateway tool, whose
-        duration would include the tools' time, and only one with a timing to read:
-        a first token, or a response long enough to measure a rate on.
+        """Only a first-candidate request that ran no gateway tool and has a timing counts: a
+        fallback's or a tool's duration includes other time.
         """
         if not workspace_ids or not offerings:
             return []
-        matches = {
-            selector: (UsageLog.provider == instance) & (UsageLog.model == model_id)
-            | UsageLog.provider.is_(None) & (UsageLog.model == selector)
-            for selector, instance, model_id in offerings
-        }
-        # Ranked per offering, so both spellings of one share its cap.
-        offering = case(*((match, selector) for selector, match in matches.items()))
-        rank = (
-            func.row_number()
-            .over(partition_by=offering, order_by=(UsageLog.timestamp.desc(), UsageLog.id.desc()))
-            .label("rank")
+        measured = (
+            UsageLog.source == SERVED_HERE_SLUG,
+            UsageLog.status == "success",
+            UsageLog.timestamp >= since,
+            UsageLog.latency_ms.is_not(None),
+            or_(UsageLog.attempt_position.is_(None), UsageLog.attempt_position == 1),
+            _tool_namespace(dialect_name(self.db)).is_(None),
+            or_(
+                UsageLog.ttft_ms.is_not(None),
+                (UsageLog.completion_tokens >= MIN_THROUGHPUT_TOKENS) & (UsageLog.latency_ms > 0),
+            ),
         )
-        ranked = (
+        # One newest-first read per workspace, offering and spelling, walks back along
+        # ix_usage_logs_workspace_offering_timestamp and stops at the cap.
+        reads = [
             select(
+                sa_literal(selector, String).label("selector"),
+                UsageLog.timestamp,
+                UsageLog.id,
                 UsageLog.provider,
                 UsageLog.model,
                 UsageLog.ttft_ms,
                 UsageLog.latency_ms,
                 UsageLog.completion_tokens,
-                rank,
             )
-            .where(
-                UsageLog.workspace_id.in_(sorted(workspace_ids)),
-                UsageLog.source == SERVED_HERE_SLUG,
-                UsageLog.status == "success",
-                UsageLog.timestamp >= since,
-                UsageLog.latency_ms.is_not(None),
-                or_(UsageLog.attempt_position.is_(None), UsageLog.attempt_position == 1),
-                UsageLog.billing_meters[TOOL_METER_NAMESPACE].as_string().is_(None),
-                or_(
-                    UsageLog.ttft_ms.is_not(None),
-                    (UsageLog.completion_tokens >= MIN_THROUGHPUT_TOKENS) & (UsageLog.latency_ms > 0),
-                ),
-                or_(*matches.values()),
-            )
+            .where(UsageLog.workspace_id == workspace_id, spelling, *measured)
+            .order_by(UsageLog.timestamp.desc(), UsageLog.id.desc())
+            .limit(per_offering)
             .subquery()
-        )
-        stmt = select(
-            ranked.c.provider, ranked.c.model, ranked.c.ttft_ms, ranked.c.latency_ms, ranked.c.completion_tokens
-        ).where(ranked.c.rank <= per_offering)
+            for workspace_id in sorted(workspace_ids)
+            for selector, instance, model_id in offerings
+            for spelling in (
+                (UsageLog.provider == instance) & (UsageLog.model == model_id),
+                UsageLog.provider.is_(None) & (UsageLog.model == selector),
+            )
+        ]
+        # Every workspace and both spellings of one offering share its cap, ranked in SQL so a
+        # statement returns at most the cap per offering.
+        by_offering: dict[str, list[Any]] = {}
+        for start in range(0, len(reads), _SPEED_READS_PER_STATEMENT):
+            batch = union_all(*(select(read) for read in reads[start : start + _SPEED_READS_PER_STATEMENT])).subquery()
+            ranked = select(
+                batch,
+                func.row_number()
+                .over(partition_by=batch.c.selector, order_by=(batch.c.timestamp.desc(), batch.c.id.desc()))
+                .label("rank"),
+            ).subquery()
+            stmt = select(ranked).where(ranked.c.rank <= per_offering)
+            for row in (await self.db.execute(stmt)).all():
+                by_offering.setdefault(row.selector, []).append(row)
         return [
             SpeedSample(
                 provider=row.provider,
@@ -1265,7 +1215,8 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
                 latency_ms=row.latency_ms,
                 completion_tokens=row.completion_tokens,
             )
-            for row in (await self.db.execute(stmt)).all()
+            for group in by_offering.values()
+            for row in sorted(group, key=lambda row: (row.timestamp, row.id), reverse=True)[:per_offering]
         ]
 
     async def name_attempts(
@@ -1274,16 +1225,15 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
         workspace_ids: Collection[uuid.UUID],
         names: Collection[str],
         since: datetime,
-        reader: TrafficReader,
+        scope: UsageScope,
         api_key_ids: Collection[str] | None = None,
     ) -> list[NameAttempts]:
         """The attempts made since ``since`` under these names, by workspace, key, target, role and outcome.
 
         A name is a routing policy's or an alias's, matched against the name the
         caller sent, or on a row older than that column against the one routing
-        recorded. Only rows ``reader`` may see as someone's, narrowed to
-        ``api_key_ids`` when given. A row with no step recorded is the first step.
-        Imported usage is left out.
+        recorded. Only rows inside ``scope``, narrowed to ``api_key_ids`` when given.
+        A row with no step recorded is the first step. Imported usage is left out.
         """
         if not workspace_ids or not names:
             return []
@@ -1312,7 +1262,7 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
                 UsageLog.source == SERVED_HERE_SLUG,
                 UsageLog.status.in_((*_REQUEST_STATUSES, "absorbed")),
                 UsageLog.timestamp >= since,
-                _readable(reader),
+                *scope.conditions(UsageLog.workspace_id, UsageLog.user_id, UsageLog.api_key_id),
             )
             .group_by(
                 UsageLog.workspace_id,
@@ -1456,11 +1406,22 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
         rows = await self._usage_rows(filters, scope, imported)
         return int((await self.db.execute(select(_summed(rows.c.rows)))).scalar_one())
 
+    async def pricing_breakdowns(self, workspace_id: uuid.UUID, ids: Collection[str]) -> dict[str, list[ChargeLine]]:
+        if not ids:
+            return {}
+        rows = await self.db.execute(
+            select(UsageLog.id, UsageLog.pricing_breakdown).where(
+                UsageLog.workspace_id == workspace_id, UsageLog.id.in_(set(ids))
+            )
+        )
+        return {row_id: breakdown for row_id, breakdown in rows.tuples() if isinstance(breakdown, list) and breakdown}
+
     async def request_rows(self, request_id: str, *, api_key_id: str | None) -> RequestRows:
-        """The sums over the rows one request wrote, confined to one key's rows when ``api_key_id`` is set."""
         conditions: list[ColumnElement[bool]] = [UsageLog.request_group_id == request_id]
         if api_key_id is not None:
             conditions.append(UsageLog.api_key_id == api_key_id)
+        # A side call's row adds its cost and tokens but never says how the request ended.
+        own = UsageLog.endpoint.not_in(SIDE_CALL_ENDPOINTS)
         stmt = select(
             func.count(),
             func.sum(UsageLog.cost),
@@ -1468,11 +1429,11 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
             func.coalesce(func.sum(UsageLog.prompt_tokens), 0),
             func.coalesce(func.sum(UsageLog.completion_tokens), 0),
             func.coalesce(func.sum(UsageLog.total_tokens), 0),
-            # A vision describe side-call's success row is written before the main
-            # call runs and is the only one with no latency, so it settles nothing.
-            func.count(case(((UsageLog.status == "success") & UsageLog.latency_ms.is_not(None), 1))),
-            func.count(case((UsageLog.status == "error", 1))),
-            func.count(case((UsageLog.status == "incomplete", 1))),
+            # A vision describe side-call's success row is written before the main call and is the
+            # only one with no latency, so it settles nothing.
+            func.count(case((own & (UsageLog.status == "success") & UsageLog.latency_ms.is_not(None), 1))),
+            func.count(case((own & (UsageLog.status == "error"), 1))),
+            func.count(case((own & (UsageLog.status == "incomplete"), 1))),
             func.sum(UsageLog.tool_cost),
             func.count(case((UsageLog.cost.is_not(None) & UsageLog.tool_cost.is_not(None), 1))),
         ).where(*conditions)
@@ -2019,53 +1980,6 @@ class UsageLogRepository(BaseRepository[UsageLog, Never, Never]):
                 requests=int(row[5]),
             )
             for row in result
-        ]
-
-    async def offering_traffic(
-        self, scope: UsageScope, *, since: datetime, offerings: Collection[tuple[str, str, str]]
-    ) -> list[OfferingTraffic]:
-        """The successful requests since ``since`` against these offerings, by provider and model.
-
-        Each offering is ``(selector, instance, model id)``. A usage row carries the
-        instance and the provider's model id separately, and older rows carry the
-        whole selector in ``model``, so both spellings match and both come back as
-        groups of their own.
-        """
-        if not offerings:
-            return []
-
-        def matching(columns: Any) -> list[ColumnElement[bool]]:
-            return [
-                or_(
-                    *(
-                        ((columns.provider == instance) & (columns.model == model_id)) | (columns.model == selector)
-                        for selector, instance, model_id in offerings
-                    )
-                )
-            ]
-
-        rows = await self._usage_rows(UsageFilters(start_date=since, status="success"), scope, matching)
-        c = rows.c
-        stmt = select(
-            c.provider,
-            c.model,
-            _summed(c.rows),
-            _summed(c.total_tokens),
-            _summed(c.prompt_tokens),
-            _summed(c.cache_read_tokens),
-            _summed(c.cost),
-        ).group_by(c.provider, c.model)
-        return [
-            OfferingTraffic(
-                provider=row[0],
-                model=row[1],
-                requests=int(row[2]),
-                total_tokens=int(row[3]),
-                prompt_tokens=int(row[4]),
-                cache_read_tokens=int(row[5]),
-                spend=float(row[6]),
-            )
-            for row in (await self.db.execute(stmt)).all()
         ]
 
     async def _usage_rows(

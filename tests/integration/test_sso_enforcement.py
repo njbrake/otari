@@ -31,12 +31,11 @@ from gateway.exceptions.identity_exceptions import (
     SsoBreakGlassRouteRequiredError,
     SsoSignInRequiredError,
 )
-from gateway.exceptions.organizations_exceptions import InvitationPasswordNotAcceptedError, NotAuthorizedError
+from gateway.exceptions.organizations_exceptions import NotAuthorizedError
 from gateway.models.identity import EmailAssertion, OAuthIdentityLink, OIDCConnection, oidc_identity_provider
 from gateway.models.tenancy import (
     ActiveOrganizationMemberUpdateRequest,
     DashboardSession,
-    InviteOrganizationMemberRequest,
     Organization,
     OrganizationMember,
     User,
@@ -63,9 +62,6 @@ from gateway.services.tenancy import (
 )
 
 from .tenancy_helpers import (
-    NO_BLOCKED_ADDRESSES,
-    NO_MAIL_LIMIT,
-    NO_TERMS,
     create_member,
     create_organization,
     membership_listener_on,
@@ -496,7 +492,6 @@ async def test_demoting_the_break_glass_owner_ends_the_session_the_exception_kep
         organization_member_id=membership.id,
         request=ActiveOrganizationMemberUpdateRequest(role="member"),
         sso_enforcement=_connection_service(async_db),
-        open_signup=False,
     )
 
     assert await _live_session_count(async_db, exempt.id) == 0
@@ -546,7 +541,6 @@ async def test_a_demotion_whose_revocation_fails_does_not_stand(
             organization_member_id=membership.id,
             request=ActiveOrganizationMemberUpdateRequest(role="member"),
             sso_enforcement=enforcement,
-            open_signup=False,
         )
 
     kept = await OrganizationMemberRepository(async_db).get_active_by_organization_and_user(organization_id, exempt_id)
@@ -1458,34 +1452,6 @@ async def test_one_tenant_enforcement_does_not_lock_a_person_out_of_another(asyn
 # =============================================================================
 # Minting a credential outside the connection
 # =============================================================================
-
-
-async def test_accept_invitation_with_a_password_is_refused_for_an_enforcing_organization(
-    async_db: AsyncSession,
-) -> None:
-    organization = await create_organization(async_db, slug="acme")
-    owner = await _member_with_email(
-        async_db, organization, role="owner", email="owner@acme.example", full_name="Ada Owner"
-    )
-    service = OrganizationService(async_db, **membership_writes(async_db))
-    invitation = await service.invite_active_organization_member_for_user(
-        user=owner,
-        request=InviteOrganizationMemberRequest(email="newcomer@acme.example"),
-        config=GatewayConfig(),
-        mail_limit=NO_MAIL_LIMIT,
-        blocked_addresses=NO_BLOCKED_ADDRESSES,
-    )
-    assert invitation.accept_link is not None
-    token = invitation.accept_link.split("token=")[1]
-    organization.sso_required = True
-    organization.sso_break_glass_waived = True
-    async_db.add(organization)
-    await async_db.commit()
-
-    with pytest.raises(InvitationPasswordNotAcceptedError):
-        await service.accept_invitation(
-            token, claims=NO_TERMS, blocked_addresses=NO_BLOCKED_ADDRESSES, password="correct-horse-battery-staple"
-        )
 
 
 async def test_a_password_link_is_refused_for_a_member_of_an_enforcing_organization(async_db: AsyncSession) -> None:

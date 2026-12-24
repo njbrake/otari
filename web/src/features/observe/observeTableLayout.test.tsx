@@ -4,7 +4,9 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ActivityPage } from "@/features/activity/ActivityPage"
 import { SessionsPage } from "@/features/traces/SessionsPage"
-import { entry, mockApi, renderPage } from "@/tests/activity"
+import { UserColumnProvider } from "@/features/users/UserColumnContext"
+import { entry, mockApi, renderPage, TEAM } from "@/tests/activity"
+import { organizationMember } from "@/tests/fixtures"
 import { traceSummary } from "@/tests/traceFixtures"
 
 afterEach(() => {
@@ -17,7 +19,7 @@ function renderRequests(
   preferences: Record<string, unknown> = {},
   search = "",
 ) {
-  const api = mockApi({ rows: [entry()], preferences })
+  const api = mockApi({ rows: [entry()], members: TEAM, preferences })
   renderPage(
     <>
       <ActivityPage embedded />
@@ -78,7 +80,7 @@ describe("the Requests table's layout", () => {
     const table = await grid()
     expect(header(table, "API key")).toBeInTheDocument()
 
-    await user.click(screen.getByRole("button", { name: "Columns" }))
+    await user.click(await screen.findByRole("button", { name: "Columns" }))
     const picker = await screen.findByRole("dialog", { name: "Columns" })
     // The request's identity is always shown.
     expect(
@@ -116,7 +118,7 @@ describe("the Requests table's layout", () => {
 
     await waitFor(() => expect(header(table, "Routing")).toBeInTheDocument())
     expect(header(table, "Status")).toBeInTheDocument()
-    expect(header(table, "Cost")).toHaveStyle({ width: "100px" })
+    expect(header(table, "Cost")).toHaveStyle({ width: "144px" })
     await waitFor(() =>
       expect(preferenceWrites(calls).map((call) => call.method)).toEqual([
         "DELETE",
@@ -139,7 +141,7 @@ describe("the Requests table's layout", () => {
       expect(header(table, "Time")).toHaveStyle({ width: "64px" }),
     )
     expect(header(table, "Model")).toBeInTheDocument()
-    expect(header(table, "Cost")).toHaveStyle({ width: "100px" })
+    expect(header(table, "Cost")).toHaveStyle({ width: "144px" })
   })
 
   it("keeps the defaults when the layout cannot be read", async () => {
@@ -152,7 +154,7 @@ describe("the Requests table's layout", () => {
     )
     const table = await grid()
     expect(header(table, "Routing")).toBeInTheDocument()
-    expect(header(table, "Cost")).toHaveStyle({ width: "100px" })
+    expect(header(table, "Cost")).toHaveStyle({ width: "144px" })
   })
 })
 
@@ -173,7 +175,7 @@ describe("the Sessions table's layout", () => {
     )
     const table = await screen.findByRole("grid", { name: "Sessions" })
     await waitFor(() => expect(header(table, "Tags")).toBeNull())
-    expect(header(table, "Levels")).toBeInTheDocument()
+    expect(header(table, "Errors")).toBeInTheDocument()
     expect(
       screen.getByRole("button", { name: "Columns, 1 hidden" }),
     ).toBeInTheDocument()
@@ -206,5 +208,67 @@ describe("on a phone", () => {
     expect(screen.queryByRole("button", { name: /^Columns/ })).toBeNull()
     const list = screen.getByRole("list", { name: "Activity log" })
     expect(within(list).getAllByRole("button").length).toBeGreaterThan(0)
+  })
+})
+
+describe("the User column in an organization of one", () => {
+  const ME = organizationMember({
+    user_id: "alice-user",
+    attribution_user_id: "alice",
+    full_name: "Alice Example",
+  })
+  const renderSolo = (preferences: Record<string, unknown> = {}) => {
+    const api = mockApi({
+      rows: [entry({ user_id: "alice" })],
+      members: [ME],
+      callerId: "alice",
+      preferences,
+    })
+    renderPage(
+      <UserColumnProvider>
+        <ActivityPage embedded />
+      </UserColumnProvider>,
+      "/requests",
+    )
+    return api
+  }
+
+  it("starts hidden in the table and the Columns control, with nothing to reset", async () => {
+    const user = userEvent.setup()
+    renderSolo()
+    const table = await grid()
+    expect(header(table, "Model")).toBeInTheDocument()
+    expect(header(table, "User")).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: "Columns, 1 hidden" }))
+    const picker = await screen.findByRole("dialog", { name: "Columns" })
+    expect(
+      within(picker).getByRole("checkbox", { name: "User" }),
+    ).not.toBeChecked()
+  })
+
+  it("is shown where a saved layout shows it", async () => {
+    renderSolo({
+      "table:requests": { version: 1, widths: {}, hidden: ["routing"] },
+    })
+    const table = await grid()
+    await waitFor(() => expect(header(table, "User")).toBeInTheDocument())
+    expect(header(table, "Routing")).toBeNull()
+  })
+
+  it("is shown once the person turns it on, and that is what is saved", async () => {
+    const user = userEvent.setup()
+    const { calls } = renderSolo()
+    const table = await grid()
+    await user.click(screen.getByRole("button", { name: "Columns, 1 hidden" }))
+    const picker = await screen.findByRole("dialog", { name: "Columns" })
+    await user.click(within(picker).getByRole("checkbox", { name: "User" }))
+    await user.keyboard("{Escape}")
+
+    await waitFor(() => expect(header(table, "User")).toBeInTheDocument())
+    await waitFor(() => expect(preferenceWrites(calls)).toHaveLength(1))
+    expect(JSON.parse(preferenceWrites(calls)[0].body ?? "")).toEqual({
+      value: { version: 1, widths: {}, hidden: [] },
+    })
   })
 })

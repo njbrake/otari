@@ -44,10 +44,9 @@ and on a phone it always takes a line of its own.
 `isLoading` holds the figure and its line with `Skeleton`s while the read is
 still coming, in place of a dash, which reads as a figure that is missing.
 
-**Five cells.** The strip's grid is a fixed 2 / 3 / 5 columns by breakpoint, so four
-cells leave one empty track on a wide viewport and three leave two. Both call sites
-in the product pass five. If a page has fewer than five things worth leading with,
-it does not want this band.
+**Four or five cells.** The strip's grid is 2 / 3 columns, then one per cell on a wide
+viewport. Pass `columns={4}` for four cells; five is the default. If a page has fewer
+than four things worth leading with, it does not want this band.
 
 A cell has four rows and **always four**, in this order:
 
@@ -96,7 +95,7 @@ the chip picks its own hue.
 ## Meters
 
 ```ts
-SpendMeter: { spent, allocated, ariaLabel, nearLimitAt = 0.8, className? }
+SpendMeter: { spent, allocated, ariaLabel, valueText?, nearLimitAt = 0.8, className? }
 Meter: { fraction, ariaLabel }
 SeverityMark: { severity: { status: "ok" | "warn" | "alert", word: string } }
 Dot: { className }

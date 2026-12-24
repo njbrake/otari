@@ -1,10 +1,12 @@
 import { Spinner, Table } from "@heroui/react"
 import type {
   CSSProperties,
+  HTMLAttributes,
   KeyboardEvent as ReactKeyboardEvent,
   MouseEvent as ReactMouseEvent,
   ReactNode,
   PointerEvent as ReactPointerEvent,
+  Ref,
 } from "react"
 import {
   useCallback,
@@ -24,6 +26,7 @@ import { EmptyMessage } from "@/design-system/feedback/EmptyMessage"
 import { Skeleton } from "@/design-system/feedback/Skeleton"
 import { Checkbox, CheckboxVisual } from "@/design-system/forms/Checkbox"
 import { useIsMobile } from "@/design-system/hooks/useIsMobile"
+import { Tooltip } from "@/design-system/overlays/Tooltip"
 
 // react-aria's own Checkbox drives table row/all selection through
 // `slot="selection"`. HeroUI's Checkbox splits the control across subcomponents
@@ -69,6 +72,8 @@ export interface DataTableColumn<Row> {
   /** Stable column id; also the `SortDescriptor.column` value when sortable. */
   id: string
   header: ReactNode
+  /** A phrase the header shows on hover or keyboard focus, and reads to assistive tech. A phone's card shows the header alone. */
+  description?: string
   cell: (row: Row) => ReactNode
   /** Right-align numeric columns (header and cells). */
   align?: "start" | "end"
@@ -189,6 +194,46 @@ export function CellPlaceholder({
       {"\u200b"}
       <Skeleton className={`h-2.5 max-w-full ${barClassName}`} />
     </span>
+  )
+}
+
+/**
+ * A header label with its description. The tooltip is held open from the
+ * column's own focus ring because grid navigation focuses the `th`, never the
+ * label, so the label drops the trigger's role and tab stop. React Aria's
+ * Column drops `aria-describedby`, so the description is also in the header's
+ * text for assistive tech.
+ */
+function DescribedHeader({
+  label,
+  description,
+  isFocusVisible,
+}: {
+  label: ReactNode
+  description: string
+  isFocusVisible: boolean
+}) {
+  const [isOpen, setOpen] = useState(false)
+  // Sync only on focus transitions so Escape can close the tooltip without blur.
+  useEffect(() => setOpen(isFocusVisible), [isFocusVisible])
+
+  return (
+    <Tooltip
+      content={description}
+      delay={0}
+      isOpen={isOpen}
+      onOpenChange={setOpen}
+    >
+      {({ ref, role: _role, tabIndex: _tabIndex, ...trigger }) => (
+        <span
+          {...(trigger as HTMLAttributes<HTMLSpanElement>)}
+          ref={ref as Ref<HTMLSpanElement>}
+        >
+          {label}
+          <span className="sr-only">, {description}</span>
+        </span>
+      )}
+    </Tooltip>
   )
 }
 
@@ -382,12 +427,12 @@ function DataCardList<Row extends object>({
   const placeholders = placeholderRows(isLoading, rows, loadingRows)
   if (placeholders.length > 0) {
     return (
-      <section aria-label={ariaLabel}>
+      <section aria-label={ariaLabel} className="otari-collection otari-bleed">
         {LOADING_STATUS}
         {showSelection ? (
           <div
             aria-hidden
-            className="flex min-h-11 items-center border-b border-border-subtle"
+            className="otari-gutter flex min-h-11 items-center border-b border-border-subtle"
           >
             {PLACEHOLDER_CHECKBOX}
           </div>
@@ -396,7 +441,7 @@ function DataCardList<Row extends object>({
           {placeholders.map(({ placeholderKey }) => (
             <li
               key={placeholderKey}
-              className="flex flex-col gap-2 border-b border-border-subtle py-3"
+              className="otari-gutter flex flex-col gap-2 border-b border-border-subtle py-3 last:border-b-0"
             >
               <div className="flex items-start gap-2">
                 {showSelection ? (
@@ -446,7 +491,7 @@ function DataCardList<Row extends object>({
 
   if (rows.length === 0) {
     return (
-      <section aria-label={ariaLabel}>
+      <section aria-label={ariaLabel} className="otari-collection otari-bleed">
         <EmptyMessage>
           {isLoading ? (
             <LoadingMessage emptyContent={emptyContent} />
@@ -459,9 +504,9 @@ function DataCardList<Row extends object>({
   }
 
   return (
-    <section aria-label={ariaLabel}>
+    <section aria-label={ariaLabel} className="otari-collection otari-bleed">
       {showSelection ? (
-        <div className="flex min-h-11 items-center border-b border-border-subtle">
+        <div className="otari-gutter flex min-h-11 items-center border-b border-border-subtle">
           <Checkbox
             hasTouchTarget
             ariaLabel="Select all rows"
@@ -510,7 +555,7 @@ function DataCardList<Row extends object>({
                   : undefined
               }
               className={[
-                "flex flex-col gap-2 border-b border-border-subtle py-3",
+                "otari-gutter flex flex-col gap-2 border-b border-border-subtle py-3 last:border-b-0",
                 onRowAction ? "cursor-pointer" : null,
                 picked ? "bg-primary-subtle" : null,
                 rowClassName?.(row),
@@ -620,6 +665,21 @@ export function DataTable<Row extends object>(props: DataTableProps<Row>) {
   return <DataTableGrid {...props} />
 }
 
+/** The room the first and last header cells spend on the page's gutter, over a cell's own padding. */
+function edgeWidths(root: HTMLElement): { start: number; end: number } {
+  const headers = root.querySelectorAll(".table__column")
+  const first = headers[0]
+  const last = headers[headers.length - 1]
+  if (!first || !last || first === last) return { start: 0, end: 0 }
+  const px = (value: string) => Number.parseFloat(value) || 0
+  const a = getComputedStyle(first)
+  const z = getComputedStyle(last)
+  return {
+    start: Math.max(0, px(a.paddingInlineStart) - px(a.paddingInlineEnd)),
+    end: Math.max(0, px(z.paddingInlineEnd) - px(z.paddingInlineStart)),
+  }
+}
+
 function DataTableGrid<Row extends object>({
   ariaLabel,
   columns,
@@ -658,14 +718,24 @@ function DataTableGrid<Row extends object>({
   const [ownWidths, setOwnWidths] = useState<Record<string, number>>({})
   const widths = dragWidths ?? columnWidths ?? ownWidths
   const columnIds = new Set(columns.map((col) => col.id))
+  // The outer columns also hold the page's gutter, which grows with the window.
+  // It is added as they are laid out and left out of every width kept.
+  const [edges, setEdges] = useState({ start: 0, end: 0 })
+  const edgeOf = (id: string) =>
+    (!showSelection && columns[0]?.id === id ? edges.start : 0) +
+    (columns.at(-1)?.id === id ? edges.end : 0)
   const pixelWidths = (map: Map<Key, unknown>) => {
     const out: Record<string, number> = {}
     for (const [key, width] of map) {
-      if (typeof width === "number" && columnIds.has(String(key)))
-        out[String(key)] = width
+      const id = String(key)
+      if (typeof width === "number" && columnIds.has(id))
+        out[id] = width - edgeOf(id)
     }
     return out
   }
+  const laidOut = (col: DataTableColumn<Row>, width: number | undefined) =>
+    width === undefined ? undefined : width + edgeOf(col.id)
+  const selectionWidth = SELECTION_COLUMN_WIDTH + edges.start
   // A drag freezes every column left of the dragged one at its pixel width.
   // One that had no width before and did not move goes back to sharing what is
   // left, so a single drag does not pin the table to this viewport's width.
@@ -696,11 +766,11 @@ function DataTableGrid<Row extends object>({
   // as far as every column before it has a pixel width.
   const columnStarts: Record<string, string> = {}
   if (isResizable) {
-    let start: number | undefined = showSelection ? SELECTION_COLUMN_WIDTH : 0
+    let start: number | undefined = showSelection ? selectionWidth : 0
     for (const col of columns) {
       if (start === undefined) break
       columnStarts[`--table-column-start-${col.id}`] = `${start}px`
-      const width = widths[col.id] ?? col.width
+      const width = laidOut(col, widths[col.id] ?? col.width)
       start = width === undefined ? undefined : start + width
     }
   }
@@ -712,14 +782,20 @@ function DataTableGrid<Row extends object>({
   useLayoutEffect(() => {
     const root = rootRef.current
     if (!root) return
-    const sync = () =>
+    const sync = () => {
       root.style.setProperty("--table-viewport-width", `${root.clientWidth}px`)
+      if (!isResizable) return
+      const next = edgeWidths(root)
+      setEdges((prev) =>
+        prev.start === next.start && prev.end === next.end ? prev : next,
+      )
+    }
     sync()
     if (typeof ResizeObserver === "undefined") return
     const observer = new ResizeObserver(sync)
     observer.observe(root)
     return () => observer.disconnect()
-  }, [])
+  }, [isResizable])
   const [detailHost, setDetailHost] = useState<HTMLTableCellElement | null>(
     null,
   )
@@ -892,22 +968,9 @@ function DataTableGrid<Row extends object>({
     [onRowAction],
   )
 
-  // Where rows have a drill-in action, this component owns activation on data
-  // cells instead of react-aria's row press, for three reasons:
-  //
-  //   1. Its toggle selection behavior stops activating rows once the selection
-  //      is non-empty (useSelectableItem's hasPrimaryAction requires an empty
-  //      selection manager): a click extends the selection instead, and Enter
-  //      does nothing at all. Here the checkbox owns selection and a row keeps
-  //      opening its drill-in by click or Enter (the Gmail convention).
-  //   2. The press toggles selection on pointer *down*, and the re-render that
-  //      causes lands mid-drag and discards a nascent text selection, so no id in
-  //      a row could be highlighted by hand (issue #478).
-  //   3. Taking the whole sequence keeps the action firing exactly once:
-  //      react-aria never sees a press to fire it a second time.
-  //
-  // Tables with no row action keep react-aria's press as-is; there, only a
-  // CopyableValue (which stops the press on itself) is drag-selectable.
+  // Where rows have a drill-in action, this owns activation on data cells instead
+  // of react-aria's row press: that press stops activating rows once anything is
+  // selected, and its pointer-down re-render discards a drag's text selection.
   const pressOrigin = useRef<{ x: number; y: number } | undefined>(undefined)
 
   const startPress = (event: ReactPointerEvent | ReactMouseEvent) => {
@@ -988,7 +1051,7 @@ function DataTableGrid<Row extends object>({
   return (
     <Table.Root
       ref={rootRef}
-      className="otari-table"
+      className="otari-table otari-collection otari-bleed"
       style={isResizable ? (columnStarts as CSSProperties) : undefined}
     >
       {placeholders.length > 0 ? LOADING_STATUS : null}
@@ -1062,10 +1125,7 @@ function DataTableGrid<Row extends object>({
         >
           <Table.Header>
             {showSelection ? (
-              <Table.Column
-                width={SELECTION_COLUMN_WIDTH}
-                minWidth={SELECTION_COLUMN_WIDTH}
-              >
+              <Table.Column width={selectionWidth} minWidth={selectionWidth}>
                 <SelectionCheckbox ariaLabel="Select all rows" />
               </Table.Column>
             ) : null}
@@ -1075,12 +1135,12 @@ function DataTableGrid<Row extends object>({
                 id={col.id}
                 isRowHeader={col.isRowHeader}
                 allowsSorting={col.allowsSorting}
-                width={widths[col.id] ?? col.width}
-                minWidth={col.minWidth}
-                maxWidth={col.maxWidth}
+                width={laidOut(col, widths[col.id] ?? col.width)}
+                minWidth={laidOut(col, col.minWidth)}
+                maxWidth={laidOut(col, col.maxWidth)}
                 className={`group/column${col.align === "end" ? " text-right" : ""}`}
               >
-                {({ sortDirection }) => (
+                {({ sortDirection, isFocusVisible }) => (
                   <div
                     className={`flex items-center gap-1 ${col.align === "end" ? "justify-end" : ""}`}
                   >
@@ -1105,15 +1165,41 @@ function DataTableGrid<Row extends object>({
                         <Table.SortableColumnHeader
                           sortDirection={sortDirection}
                         >
-                          {col.header}
+                          {col.description ? (
+                            <DescribedHeader
+                              label={col.header}
+                              description={col.description}
+                              isFocusVisible={isFocusVisible}
+                            />
+                          ) : (
+                            col.header
+                          )}
                         </Table.SortableColumnHeader>
                       </AriaButton>
                     ) : col.allowsSorting ? (
                       <Table.SortableColumnHeader sortDirection={sortDirection}>
-                        {col.header}
+                        {col.description ? (
+                          <DescribedHeader
+                            label={col.header}
+                            description={col.description}
+                            isFocusVisible={isFocusVisible}
+                          />
+                        ) : (
+                          col.header
+                        )}
                       </Table.SortableColumnHeader>
                     ) : (
-                      <span>{col.header}</span>
+                      <span>
+                        {col.description ? (
+                          <DescribedHeader
+                            label={col.header}
+                            description={col.description}
+                            isFocusVisible={isFocusVisible}
+                          />
+                        ) : (
+                          col.header
+                        )}
+                      </span>
                     )}
                     {col.headerAction ? (
                       // A press inside stays inside: without this a control

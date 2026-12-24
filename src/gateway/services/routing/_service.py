@@ -1,5 +1,3 @@
-"""The routing domain's service: what callers get from routing, read for one organization."""
-
 import uuid
 from collections import Counter, defaultdict
 from collections.abc import Collection, Mapping, Sequence
@@ -8,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal
 
 from gateway.core.config import GatewayConfig
+from gateway.core.sql import UsageScope
 from gateway.core.unit_of_work import UnitOfWork
 from gateway.exceptions.organizations_exceptions import WorkspaceNotFoundError
 from gateway.repositories.routing import RoutingPolicyRepository
@@ -20,7 +19,7 @@ from gateway.services.provider_kwargs import split_selector
 from gateway.services.routing.compiler import compile_catalog_plan, reachable_candidates
 from gateway.services.tenancy import OrganizationService
 from gateway.services.tools import provider_tools
-from gateway.services.usage_and_telemetry import KeyNameTraffic, ServedTraffic, TrafficReader, UsageService
+from gateway.services.usage_and_telemetry import KeyNameTraffic, ServedTraffic, UsageService
 
 _ANSWERED = frozenset({"success", "incomplete"})
 """Final statuses whose step answered the request; ``error`` and ``absorbed`` are failures of it."""
@@ -131,8 +130,6 @@ def _most_first(counts: Counter[str], names: Mapping[str, str | None]) -> tuple[
 
 @dataclass(frozen=True)
 class AutomaticFallback:
-    """One model callers used in the window, its offerings in baseline order, and its traffic."""
-
     id: str
     name: str
     offerings: tuple[FallbackOffering, ...]
@@ -221,13 +218,10 @@ class _Tally:
 
 
 def _served_selectors(row: ServedTraffic) -> tuple[str, ...]:
-    """The spellings of the offering a row reached: ``provider:model``, or the whole selector an older row carries."""
     return (f"{row.provider}:{row.model}", row.model) if row.provider else (row.model,)
 
 
 class RoutingService:
-    """What routing gives an organization's callers."""
-
     def __init__(
         self,
         config: GatewayConfig,
@@ -244,7 +238,6 @@ class RoutingService:
         self._organizations = organizations
 
     async def is_first_policy_in_organization(self, organization_id: uuid.UUID) -> bool:
-        """Whether the policy just stored is the only one in any of the organization's workspaces."""
         workspace_ids = await self._organizations.get_workspace_ids_in_organization(organization_id)
         async with self._uow:
             return await RoutingPolicyRepository(self._uow).count_in_workspaces(workspace_ids) == 1
@@ -372,10 +365,10 @@ class RoutingService:
         workspace_ids: Collection[uuid.UUID],
         everywhere: Collection[str],
         by_workspace: Mapping[uuid.UUID, Collection[str]],
-        reader: TrafficReader,
+        scope: UsageScope,
         api_key_ids: Collection[str] | None = None,
     ) -> list[NameTraffic]:
-        """The traffic sent under policy and alias names in the window, per workspace, among the rows ``reader`` sees.
+        """The traffic sent under policy and alias names in the window, per workspace, among the rows inside ``scope``.
 
         A name counts in a workspace where it routes: everywhere for one
         ``everywhere`` holds (the configured policies and aliases), and in its own workspace
@@ -394,7 +387,7 @@ class RoutingService:
                 workspace_ids=workspace_ids,
                 names=candidates,
                 since=datetime.now(UTC) - FALLBACK_WINDOW,
-                reader=reader,
+                scope=scope,
                 api_key_ids=api_key_ids,
             )
             if row.name in everywhere or row.name in by_workspace.get(row.workspace_id, ())
@@ -451,39 +444,18 @@ class RoutingService:
         *,
         organization_id: uuid.UUID,
         workspace_ids: Collection[uuid.UUID],
+        scope: UsageScope,
         serving_workspace_id: uuid.UUID | None = None,
-        reader: TrafficReader | None = None,
         api_key_ids: Collection[str] | None = None,
     ) -> list[AutomaticFallback]:
-        """Every model these workspaces sent requests to in the window, most requested first.
-
-        The catalog order is a baseline; automatic selection can reorder it
-        per request. A catalog request moves to the next offering when one fails;
-        one that named an offering itself
-        (``bedrock:…``), an alias or a routing policy is counted as pinned. A row is
-        matched to a model by the catalog ID it sent, else by the offering it
-        reached, so traffic on an offering the catalog no longer serves is left
-        out. The order is the catalog's, before a key's allow-list or a missing
-        credential drops an offering, or automatic selection reorders it.
-
-        ``serving_workspace_id`` keeps only the offerings a request billed to
-        that workspace may call, and the models left with one.
-
-        Each model names the keys that sent it where ``reader`` may see whose
-        requests they are, and ``api_key_ids`` narrows the traffic to those keys'
-        requests among the same.
-
-        Raises:
-            WorkspaceNotFoundError: ``serving_workspace_id`` is not one of
-                ``workspace_ids``, the workspaces the caller may see.
+        """A row is matched to a model by its catalog ID, else by the offering it reached, so
+        traffic on an offering the catalog no longer serves is left out. ``api_key_ids`` narrows
+        to those keys' requests.
         """
         if serving_workspace_id is not None and serving_workspace_id not in workspace_ids:
             raise WorkspaceNotFoundError(serving_workspace_id)
         traffic = await self._usage.served_traffic(
-            workspace_ids=workspace_ids,
-            since=datetime.now(UTC) - FALLBACK_WINDOW,
-            reader=reader,
-            api_key_ids=api_key_ids,
+            scope=scope, since=datetime.now(UTC) - FALLBACK_WINDOW, api_key_ids=api_key_ids
         )
         models = {model.id: model for model in catalog_models(organization_id=organization_id)}
         model_of = {selector: model.id for model in models.values() for selector in model.offerings}
@@ -497,7 +469,7 @@ class RoutingService:
             tally = tallies.setdefault(model_id, _Tally())
             tally.requests += row.requests
             tally.fell_back += row.fell_back
-            if reader is not None and row.readable and row.api_key_id is not None:
+            if row.api_key_id is not None:
                 tally.keys[row.api_key_id] += row.requests
             if sent != model_id:
                 provider = row.provider or (reached or row.model).partition(":")[0]

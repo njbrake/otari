@@ -111,7 +111,7 @@ export const OBSERVE_FILTER_COLUMNS: Record<
       sections: [{ kind: "values", dimension: "user" }],
     },
     {
-      label: "Levels",
+      label: "Errors",
       headers: [{ column: "levels" }],
       sections: [{ kind: "values", dimension: "status" }],
     },

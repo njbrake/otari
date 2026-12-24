@@ -271,7 +271,9 @@ describe("WorkspaceMcpServersCard", () => {
     expect(screen.queryByRole("heading", { name: "MCP servers" })).toBeNull()
     expect(screen.queryByRole("heading", { level: 1 })).toBeNull()
     expect(screen.queryByRole("heading", { level: 2 })).toBeNull()
-    expect(add.closest("section")?.firstElementChild).toContainElement(add)
+    expect(
+      add.closest(".otari-page-intro")?.firstElementChild,
+    ).toContainElement(add)
   })
 
   it("says which keys can use the servers once the workspace has one", async () => {
@@ -618,8 +620,6 @@ describe("WorkspaceMcpServersCard", () => {
   })
 
   it("gives a member a card for each server they use, with no admin controls", async () => {
-    // The list is a member read (otari-ai#1942); only what changes the rows
-    // takes the management role.
     const servers = [
       workspaceMcpServer({
         name: "github",

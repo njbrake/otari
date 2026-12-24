@@ -2,7 +2,7 @@
 
 A self-hosted gateway serves its dashboard at the gateway root. This page covers
 what the operator sets up there: the sign-in and encryption keys, the first run,
-the deployment view, and deployment-wide settings.
+the Deployment pages, and deployment-wide settings.
 
 Each dashboard page has its own path, such as
 `http://localhost:8000/organization/provider-keys`, so a page can be reloaded,
@@ -153,12 +153,15 @@ someone else:
 
 1. Make sure their account is active, has a password and an email address it
    verified by email (not one an organization supplied through a passed-on link), and is not
-   blocked.
+   blocked. A candidate with no password sets one in **Account settings** first,
+   unless they sign in through Google, GitHub or an organization's own
+   connection, which cannot be given a password; pick someone else in that case.
+   An account that signs in through a provider and already holds a password can
+   take the role.
 2. On **Accounts**, choose **Make operator** from the menu on their row if they
    are not an operator yet.
 3. Signed in as the bootstrap operator, click **Make bootstrap operator** on
-   their row, enter your current password, and confirm. An account with no
-   password sets one in **Account settings** first, or uses the command below.
+   their row, enter your current password, and confirm.
 
    Or, wherever the master key is at hand, run:
 
@@ -170,20 +173,20 @@ someone else:
    The command asks before it acts, and `--yes` skips the question. It refuses
    to send the master key over plain HTTP to any host but this machine.
 4. If someone who should no longer reset the new bootstrap operator's password
-   holds the master key, rotate it: from **Settings** for a key Otari generated,
+   holds the master key, rotate it: from the **Gateway** page for a key Otari generated,
    or by changing `OTARI_MASTER_KEY` where you set it.
 
 You stay an operator. The new bootstrap operator can remove that from
 **Accounts**.
 
-## The deployment view
+## The Deployment pages
 
-The deployment view, opened from the account menu, holds what belongs to the
-gateway process rather than to an organization:
+Open the account menu, choose **Settings**, then expand **Deployment**. Its
+pages hold what belongs to the gateway process rather than to an organization:
 
 | Page | What it is | Details |
 | --- | --- | --- |
-| Settings | The running configuration, and the Rate limit rules card | [Settings](#settings) |
+| Gateway | The running configuration, and the Rate limit rules card | [Gateway](#gateway) |
 | Accounts | Every account on the deployment | [Deployment-wide account administration](sign-in.md#deployment-wide-account-administration) |
 | Hosted providers | The provider keys the deployment serves inference on | [The Hosted providers page](hosted-providers.md#the-hosted-providers-page) |
 | Subagent router | The decision models that pick the model a coding agent's subagent runs on | [Subagent router](#subagent-router), [Subagent routers](routing.md#subagent-routers) |
@@ -196,9 +199,9 @@ Web search and Code execution pricing; anyone else who opens them is told they
 are not available.
 **Tools > Web search** links an operator to the Web search page.
 
-### Settings
+### Gateway
 
-Settings shows the effective non-secret configuration and marks which values
+Gateway shows the effective non-secret configuration and marks which values
 change at runtime and which need a restart. The **Rate limit rules** card adds,
 edits and removes limits on requests per minute, tokens per minute and requests
 in flight. Rules from `config.yml` are listed read-only (see
@@ -222,7 +225,7 @@ You can add several; one serves at a time. The first one added serves, and the
 **Serving** switch moves it. With no router serving, no model is picked. See
 [Subagent routers](routing.md#subagent-routers).
 
-### Web search and Code execution pricing
+### Web search and code execution pricing
 
 **Web search** lists the search tools and the fetch tools (`builtin_fetch`
 first), each with its key's last four characters and its price per call. Each
@@ -277,7 +280,7 @@ the page there.
   this later** on the provider key screen, does not open it on a gateway with no
   provider; adding one on Activity opens it at the first request.
 - **An owner or admin of an organization who is not the operator** gets the
-  first request on its own, in their workspace.
+  first request on its own, in whichever workspace is selected.
 - **A member who may make an API key** gets whose workspace it is, then their
   own API key and first request.
 - **A viewer**, and anyone who cannot make an API key, is shown nothing.
@@ -288,6 +291,11 @@ own, and the first one keeps working. Making someone a viewer, or deactivating
 their account, switches their key off. A key that is switched off or has
 expired stays that way: asked again, the page issues a new one. No key is
 issued to someone whose user an operator deleted.
+
+Where the deployment sets `max_api_key_lifetime_days` (see
+[Configuration](configuration.md)), the key expires at that limit, the latest
+date it allows, and the page says when. Asking again for a key that still works
+gives it a new secret and keeps its expiry.
 
 **I'll do this later** retires the page for that workspace (for a member, for
 that member) and lands on the dashboard; it does not come back. Reloading in
@@ -310,11 +318,14 @@ the gateway refuses both. The signup form also needs [mail](configuration.md#mai
 to send a verification link; Google and GitHub sign-in do not. Setup for each
 sign-in method is in [Sign-in and accounts](sign-in.md).
 
-With `terms_url` set, the signup page asks the person to accept the terms
-first, and so does the invitation page before "Accept and sign in with a
-provider instead". With `privacy_url` set too, the box links the privacy policy
-beside the terms. A provider sign-in that would create an account without
-them stops on the return page, asks for the terms, and starts the sign-in again.
+With `terms_url` set, the signup page, the sign-in page's provider buttons and
+the invitation page carry a notice under the button that pressing it accepts
+the terms, with a link to them. On the invitation page it belongs to the form
+that sets a first password: an existing account accepting an invitation just
+signs in, so that page shows none. With `privacy_url` set too, the notice links
+the privacy policy beside the terms. A provider sign-in that would create an
+account without them stops on the return page, which shows the notice beside a
+button that starts the sign-in again.
 
 Mail is optional: when an invitation email does not go out, the inviter gets
 the accept link to share. See [Mail](configuration.md#mail).
@@ -349,6 +360,10 @@ scrape_configs:
     static_configs:
       - targets: ["otari.example.com:8000"]
 ```
+
+What to watch is under [Watch the connection pool](deployment.md#watch-the-connection-pool),
+[Watch providers and refusals](deployment.md#watch-providers-and-refusals) and
+[Alert on ingestion](deployment.md#alert-on-ingestion).
 
 ## Custom documentation
 

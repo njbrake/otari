@@ -99,3 +99,15 @@ def test_legacy_otlp_ingest_reaches_the_otlp_root(client: TestClient) -> None:
     current = client.post(f"{OTLP_ROOT}/v1/traces", content=b"", headers={"Content-Type": "application/x-protobuf"})
     assert legacy.status_code != 404
     assert legacy.status_code == current.status_code
+
+
+def test_a_legacy_inference_refusal_has_the_current_routes_error_body(client: TestClient) -> None:
+    """Clients still on ``/v1`` read ``detail``, and OpenAI's SDK reads ``error``."""
+    body = {"model": "nowhere:nothing", "messages": [{"role": "user", "content": "hi"}]}
+
+    legacy = client.post("/v1/chat/completions", headers=AUTH, json=body)
+    current = client.post(f"{API_ROOT}/chat/completions", headers=AUTH, json=body)
+
+    assert legacy.status_code == current.status_code == 400
+    assert legacy.json() == current.json()
+    assert legacy.json()["detail"] == legacy.json()["error"]["message"]

@@ -10,6 +10,7 @@ import { useMemberAttributionLabels } from "@/features/organization/attribution"
 import { userDisplay } from "@/features/users/userDisplay"
 import {
   formatNumber,
+  formatRate,
   formatThroughput,
   formatUnitRate,
 } from "@/shared/helpers/format"
@@ -31,6 +32,8 @@ import {
 } from "./activityModel"
 import { DetailField } from "./DetailField"
 import { EnclaveAttestation } from "./EnclaveAttestation"
+import { RecoveredNote } from "./RecoveredNote"
+import { RoutingMoveBanner } from "./RoutingMoveBanner"
 import { RoutingPlan } from "./RoutingPlan"
 import { apiKeyLabel } from "./requestColumns"
 import {
@@ -72,8 +75,11 @@ export function RequestDetail({
   onPriceModel,
   isInset = true,
   showsRequestId = true,
+  isErrorShown = true,
 }: {
   entry: UsageEntry
+  /** Off where a failure block above already says why the request failed. */
+  isErrorShown?: boolean
   /**
    * Whether the detail pads itself to the panel's 16px edge. Off inside a
    * trace's detail column, which already pads its contents by that much.
@@ -103,6 +109,7 @@ export function RequestDetail({
   const refusal = pricingRefusal(entry)
   const pricingKey = findPricingSelector(entry)
   const isSkipped = isSkippedAttempt(entry)
+  const isRecovered = entry.status === "absorbed"
   const requestId = entry.request_group_id || entry.id
   const user =
     entry.user_id === null
@@ -125,7 +132,7 @@ export function RequestDetail({
   ) : null
   return (
     <div
-      className={`@container flex flex-col gap-5 ${isInset ? "px-4 pt-3 pb-4" : ""}`}
+      className={`@container flex flex-col gap-5 ${isInset ? "otari-gutter pt-3 pb-4" : ""}`}
     >
       {/* A skip is the walk moving past a full model, not a failure, so it is
           worded and styled as a note rather than an error. */}
@@ -137,17 +144,17 @@ export function RequestDetail({
             candidate without calling this one.
           </p>
         </div>
-      ) : entry.error_message ? (
+      ) : entry.error_message && isErrorShown ? (
         <div className="flex flex-col gap-1.5">
+          {isRecovered ? <RecoveredNote entry={entry} /> : null}
           <span className="text-overline">
-            Error{entry.status_code !== null ? ` (${entry.status_code})` : ""}
+            {isRecovered ? "Provider message" : "Error"}
+            {entry.status_code !== null ? ` (${entry.status_code})` : ""}
           </span>
-          {/* An absorbed attempt is a failure the request recovered from, so it
-              reads in the warning tone rather than as the request's failure. */}
           <div
             className={`flex flex-col gap-2 rounded-lg border p-3 ${
-              entry.status === "absorbed"
-                ? "border-warning bg-warning-subtle text-warning"
+              isRecovered
+                ? "border-border bg-surface text-foreground"
                 : "border-danger bg-danger-subtle text-danger"
             }`}
           >
@@ -169,6 +176,7 @@ export function RequestDetail({
       {/* Routed requests only. Placed above the metadata, because on a failed
           attempt it answers the first question the failure raises: what served
           the request instead. */}
+      {entry.routing_move ? <RoutingMoveBanner entry={entry} /> : null}
       {entry.policy_name !== null && entry.policy_name !== undefined ? (
         <RoutingPlan entry={entry} />
       ) : null}
@@ -319,21 +327,14 @@ export function RequestDetail({
           <div className="flex flex-wrap items-center gap-3">
             {priceButton}
             <span className="text-caption">
-              {onPriceModel ? (
-                <>
-                  This request carries no cost. Set a price for{" "}
-                  <code className="break-all">{pricingKey}</code> so later
-                  requests are metered and count against budgets. Rows already
-                  logged keep the cost they were served with.
-                </>
-              ) : (
-                <>
-                  This request carries no cost, because no price is set for{" "}
-                  <code className="break-all">{pricingKey}</code>. A deployment
-                  operator sets one; rows already logged keep the cost they were
-                  served with.
-                </>
-              )}
+              Otari has no price for{" "}
+              <code className="break-all">{pricingKey}</code>.{" "}
+              {entry.deployment_paid === false
+                ? "Check your provider bill for charges. "
+                : null}
+              {onPriceModel
+                ? "Set a price so later requests count against budgets."
+                : "A deployment operator can set a price for future requests."}
             </span>
           </div>
         ) : null}
@@ -363,7 +364,7 @@ export function RequestDetail({
                     {isUnitChargeLine(line)
                       ? `${formatTokenCount(line.units)} at ${formatUnitRate(line.unit_rate)} each, ${formatUSD(line.cost)}`
                       : isTokenChargeLine(line)
-                        ? `${formatTokenCount(line.units)} at ${formatUSD(line.rate_per_million)} / 1M, ${formatUSD(line.cost)}`
+                        ? `${formatTokenCount(line.units)} at ${formatRate(line.rate_per_million)} / 1M, ${formatUSD(line.cost)}`
                         : formatUSD(Number(line.cost ?? 0))}
                   </DetailField>
                 )

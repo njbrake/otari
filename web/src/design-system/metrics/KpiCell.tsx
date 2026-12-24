@@ -45,14 +45,9 @@ export function KpiCell({
     // `minmax(0,1fr)` for the cell's own column, not the `auto` a grid gives
     // itself by default, so the widest child cannot widen the column past the
     // strip's track and paint into the cell beside it.
-    //
-    // The rule between cells belongs to a cell with a neighbor on its right,
-    // so it comes off the last cell of each row, at every column count. On a
-    // phone the left lane starts flush with the page column, the right lane
-    // sits 16px off the rule, and an odd last cell takes the whole row.
     <div
       aria-busy={isLoading || undefined}
-      className="grid row-span-4 min-w-0 grid-rows-subgrid grid-cols-[minmax(0,1fr)] gap-1.5 border-border px-7 py-[1.125rem] not-last:border-r max-sm:px-4 max-sm:odd:pl-0 max-sm:even:pr-0 max-sm:even:border-r-0 max-sm:last:odd:col-span-2 max-sm:last:odd:pr-0 sm:max-xl:[&:nth-child(3n)]:border-r-0"
+      className="grid row-span-4 min-w-0 grid-rows-subgrid grid-cols-[minmax(0,1fr)] gap-1.5"
     >
       <span className="flex items-end text-overline">{label}</span>
       {/* 400, deliberately, where the rest of the page's emphasis is 550: at

@@ -125,7 +125,7 @@ export function BudgetChart({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex select-none">
+      <div data-lines="ignore" className="flex select-none">
         <div aria-hidden className="relative h-45 w-12 shrink-0">
           {TICK_FRACTIONS.map((fraction) => (
             <span

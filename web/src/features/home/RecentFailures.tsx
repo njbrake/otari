@@ -3,6 +3,8 @@ import type { UsageEntry } from "@/client"
 import { EmptyMessage } from "@/design-system/feedback/EmptyMessage"
 import { Skeleton } from "@/design-system/feedback/Skeleton"
 import { Dot } from "@/design-system/indicators/Dot"
+import { Collection } from "@/design-system/layout/Collection"
+import { Section } from "@/design-system/layout/Section"
 import {
   type SpendWindow,
   usageRange,
@@ -77,7 +79,7 @@ export function RecentFailures({
     ...(userId ? { user_id: userId } : {}),
   }
   return (
-    <section aria-label="Recent failures" className="flex flex-col gap-2">
+    <Section aria-label="Recent failures" aria-busy={failures.isPending}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h2 className="text-title">Recent failures</h2>
         {canSeeAll && total && total > rows.length ? (
@@ -92,13 +94,13 @@ export function RecentFailures({
         ) : null}
       </div>
       {failures.isPending && !failures.data ? (
-        <ul aria-busy="true" className="flex flex-col border-t border-border">
+        <Collection as="ul">
           {Array.from({ length: 3 }, (_, index) => (
-            <li key={index} className="border-b border-border-subtle py-3">
+            <li key={index} className="otari-gutter py-3">
               <Skeleton className="h-4 w-[24rem] max-w-full" />
             </li>
           ))}
-        </ul>
+        </Collection>
       ) : rows.length === 0 ? (
         <EmptyMessage>
           {failures.isError
@@ -106,26 +108,26 @@ export function RecentFailures({
             : `No request failed ${windowWords(window)}.`}
         </EmptyMessage>
       ) : (
-        <ul className="flex flex-col border-t border-border">
+        <Collection as="ul">
           {rows.map((entry) => (
-            <li key={entry.id} className="border-b border-border-subtle">
+            <li key={entry.id}>
               <Link
                 to="/requests"
                 search={failureSearch(entry, window, userId)}
                 onClick={onOpen}
                 aria-label={`Failed request to ${entry.model}, ${formatRelative(entry.timestamp, now)}`}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 py-2.5 text-sm hover:bg-surface-subtle max-sm:min-h-11 md:grid-cols-[6rem_minmax(0,14rem)_minmax(0,10rem)_minmax(0,1fr)]"
+                className="otari-gutter grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 py-2.5 text-sm hover:bg-surface-subtle max-sm:min-h-11 lg:grid-cols-[6rem_minmax(0,14rem)_minmax(0,10rem)_minmax(0,1fr)]"
               >
-                <span className="text-mono-caption text-muted max-md:order-2 max-md:justify-self-end">
+                <span className="text-mono-caption text-muted max-lg:order-2 max-lg:justify-self-end">
                   {formatRelative(entry.timestamp, now)}
                 </span>
-                <span className="truncate text-mono-caption text-foreground max-md:order-1">
+                <span className="truncate text-mono-caption text-foreground max-lg:order-1">
                   {entry.model}
                 </span>
-                <span className="truncate text-caption max-md:order-3">
+                <span className="truncate text-caption max-lg:order-3">
                   {entry.api_key_name || entry.user_alias || "No key"}
                 </span>
-                <span className="flex min-w-0 items-center gap-2 max-md:order-4 max-md:col-span-2">
+                <span className="flex min-w-0 items-center gap-2 max-lg:order-4 max-lg:col-span-2">
                   <Dot className="bg-danger" />
                   {entry.status_code !== null ? (
                     <span className="text-mono-caption text-danger">
@@ -142,8 +144,8 @@ export function RecentFailures({
               </Link>
             </li>
           ))}
-        </ul>
+        </Collection>
       )}
-    </section>
+    </Section>
   )
 }

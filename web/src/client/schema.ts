@@ -30,6 +30,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deployment Audit Events
+         * @description Audit events in every organization, and deployment-wide ones, newest first. The deployment
+         *     operator only.
+         */
+        get: operations["audit-list_deployment_audit_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/audit-events/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Deployment Audit Events
+         * @description Every matching audit event on the deployment as CSV, newest first. The deployment operator only.
+         */
+        get: operations["audit-export_deployment_audit_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/blocked-emails": {
         parameters: {
             query?: never;
@@ -195,12 +236,73 @@ export interface paths {
          *     mail. A password chosen through a link that was not mailed leaves the address verified rather
          *     than proved. A new link replaces any earlier reset link for the account.
          *
-         *     Refused with 409 for a deactivated account, one with no address, one that has no password and signs in
-         *     with a provider or a passkey (its owner adds a password once signed in), and, where open_signup is
-         *     disabled, an unverified address no organization still has as a member or invitee. The bootstrap operator's
-         *     account is refused too unless the request carries the master key.
+         *     Refused with 409 for a deactivated account, one with no address, one with a verified address and no
+         *     password, and, where open_signup is disabled, an unverified address no organization still has as a
+         *     member or invitee. The refusal for a missing password names Account settings for an account that can
+         *     set one, and says a password cannot be added to an account a provider signs in. The bootstrap
+         *     operator's account is refused too unless the request carries the master key.
          */
         post: operations["admin-issue_password_link"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report Task Context
+         * @description Say which repository and branch an agent's session is working in, so its spend can be added up by branch.
+         *
+         *     `otari hook` sends this when a session starts and again when its branch
+         *     changes, and only after `otari receipts on`. The session is the calling
+         *     key's own: the report attaches to the session that key's user routes under
+         *     the same id, and to no one else's. Sending the same report again changes
+         *     nothing. It takes an API key, never the master key, which has no user to
+         *     own a session.
+         */
+        post: operations["receipts-report_task_context"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent-tasks/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Task Budget
+         * @description What the calling key's user means to spend on a branch, and what they have spent on it.
+         *
+         *     `otari hook` shows the answer to the agent working on the branch, so it can
+         *     plan inside the budget. The budget is the one the user set, else what three
+         *     of four of their other branches in the repository cost at most, once five
+         *     of them have a cost. It is advice: no request is refused for it. It takes an
+         *     API key, never the master key, which has no user to own a budget.
+         */
+        get: operations["receipts-read_task_budget"];
+        /**
+         * Set Task Budget
+         * @description Set what the calling key's user means to spend on a branch, or remove it with a null `limit_usd`.
+         *
+         *     Answers the budget then in force. A branch needs no session yet: the budget
+         *     can be set before the work starts.
+         */
+        put: operations["receipts-set_task_budget"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -605,6 +707,11 @@ export interface paths {
          *     member who forgot their password, send them a link with
          *     ``POST /api/v1/admin/users/{user_id}/password-link``.
          *
+         *     Refused with 409 for an account that signs in through a provider and holds no
+         *     password: the provider it names is how that account signs in, so this route
+         *     does not give it a password as well. An account that holds both already can
+         *     still change the password it has.
+         *
          *     Every other session this identity holds ends, the caller's own excepted, so
          *     a cookie stolen before the change does not outlive it.
          */
@@ -728,6 +835,30 @@ export interface paths {
          *     same reason.
          */
         put: operations["auth-update_own_avatar"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/profile/ip-consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Update Own Ip Consent
+         * @description Give or withdraw the caller's consent to the deployment storing their IP address.
+         *
+         *     A provider listed in ``ip_consent_providers`` serves the caller's own keys
+         *     and sessions only while they hold this consent. Always the caller's own
+         *     identity, and the same answer as ``PATCH``.
+         */
+        put: operations["auth-update_own_ip_consent"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1149,10 +1280,22 @@ export interface paths {
          * List Batches
          * @description List batches for a provider.
          *
-         *     Non-master keys only see batches they own in their own workspace (plus
-         *     legacy batches without an ownership marker, or without a recorded
-         *     workspace); the page is filtered after the provider call, so a page may
-         *     contain fewer than ``limit`` items.
+         *     A non-master key sees the batches it owns, decided by which ownership
+         *     anchor the batch has: a batch with a stored record needs the same user and
+         *     the same recorded workspace, so a record with no workspace (one predating
+         *     the column, or its workspace since deleted) is listed for the master key
+         *     only; a batch with no stored record (created before the table existed)
+         *     needs a matching ``otari_user_id`` owner marker in the provider's
+         *     metadata, which names no workspace to match. The master key sees every
+         *     batch. The page is filtered after the provider call, so a page may contain
+         *     fewer than ``limit`` items.
+         *
+         *     Up to five provider pages are read while every page so far is entirely
+         *     hidden. ``last_id`` is the cursor to pass as ``after`` on the next call; it
+         *     may name a batch that is not in ``data`` when the walk stopped with nothing
+         *     visible. It is null when the provider returned an empty page or cannot
+         *     continue from this response, and a non-null value does not guarantee there
+         *     are more batches.
          */
         get: operations["batches-list_batches"];
         put?: never;
@@ -1249,8 +1392,7 @@ export interface paths {
          *     already learn by trying both credentials against the sign-in endpoint.
          *
          *     The database read is two primary-key lookups: the ``tenancy_bootstrap_user_id``
-         *     marker, and the identity it names, to answer whether *that* identity holds a
-         *     password (#702).
+         *     marker, and the identity it names, to answer whether it holds a password.
          */
         get: operations["bootstrap-get_bootstrap"];
         put?: never;
@@ -1401,13 +1543,39 @@ export interface paths {
          *
          *     A model the caller may not see answers 404, the same as one that does not
          *     exist, so the route cannot be used to probe the catalog behind an allow-list.
-         *     A signed-in caller's offerings also carry their organization's own usage of
-         *     each over the last 30 days, and how fast each answered it over the last 7, and
-         *     so do an API key's when it holds ``usage:read``.
+         *     With ``include_speed``, a signed-in caller's offerings also carry how fast
+         *     each answered their organization over the last 7 days, and so do an API
+         *     key's when it holds ``usage:read``. It is opt-in because it is read from the
+         *     organization's usage rows, which costs a busy organization seconds.
          */
         get: operations["catalog-get_catalog_model"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/catalog/provider-filters/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Provider Filters
+         * @description How many models an organization or workspace keeps under filters not saved yet, for the settings dialog.
+         *
+         *     Only a signed-in caller who may change those filters may ask: an organization owner or admin, or for a
+         *     workspace also its owner or admin. The catalog is the caller's active organization's. The organization's
+         *     saved filters are counted around a workspace's draft and lifted around its own, and a workspace's saved
+         *     filters are lifted either way.
+         */
+        post: operations["catalog-preview_provider_filters"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1423,10 +1591,9 @@ export interface paths {
         };
         /**
          * List Catalog Providers
-         * @description The provider instances offering a model this caller may use, with each one's policy links.
+         * @description List all hosted providers and any other providers with models visible to the caller.
          *
-         *     Read from the same grouped catalog as ``GET /catalog/models``, so a provider
-         *     is listed exactly when that listing shows one of its models.
+         *     Model counts include only models visible in ``GET /catalog/models`` and may be zero.
          */
         get: operations["catalog-list_catalog_providers"];
         put?: never;
@@ -1448,8 +1615,7 @@ export interface paths {
          * Get Catalog Provider
          * @description One provider instance and a page of the models it offers this caller, at the caller's rates.
          *
-         *     An instance offering the caller nothing answers 404, the same as one that
-         *     does not exist, so the route cannot be used to probe for a restricted provider.
+         *     A hosted provider with no visible models returns an empty list.
          */
         get: operations["catalog-get_catalog_provider"];
         put?: never;
@@ -1904,6 +2070,31 @@ export interface paths {
          * @description Download the raw bytes of a file, streamed rather than buffered whole.
          */
         get: operations["files-get_file_content"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/forgotten-vector-stores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List All Forgotten Vector Stores
+         * @description One page of every workspace's forgotten-store records, deleted workspaces' included. The operator only.
+         *
+         *     For whoever cleans up the databases those stores were on: each record names the collections where chunks may
+         *     remain and the provider. A store on a workspace's own database also names the connection and its address. A
+         *     store on a former deployment database names neither (``connection_id`` and ``api_base`` are null): the operator
+         *     identifies that database from the deployment's own configuration.
+         */
+        get: operations["vector-stores-list_all_forgotten_vector_stores"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2677,12 +2868,43 @@ export interface paths {
         put?: never;
         /**
          * Accept Invitation
-         * @description Accept a pending invitation, resolving it to an active membership and optionally setting a first password.
+         * @description Join the organization this invitation offers, as the signed-in caller.
          *
-         *     Setting a first password makes the account usable for the first time, so it
-         *     is reported to ``GrowthSignalPort`` as a signup.
+         *     The link works once. Answers 403 where the caller does not hold the invited
+         *     address, and where the organization admits members only through its own
+         *     connection. Answers 404 for a link that opens nothing.
+         *
+         *     Not throttled with the two public routes: a caller with no session is
+         *     refused before anything here is read, so this is no token oracle, and the
+         *     sign-in budget is not the one to spend on an authenticated request.
          */
         post: operations["invitations-accept_invitation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/invitations/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decline Invitation
+         * @description Decline an invitation, which stops its link working.
+         *
+         *     The inviting organization is not told. Its admins go on seeing the
+         *     invitation as pending until its deadline passes, and may give it a fresh
+         *     link, which the invitee is free to decline again.
+         *
+         *     Answers 404 for a link that opens nothing, on the terms the preview does.
+         */
+        post: operations["invitations-decline_invitation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2700,11 +2922,11 @@ export interface paths {
         put?: never;
         /**
          * Validate Invitation
-         * @description Look up a pending invitation by its token, for the accept page to render before committing.
+         * @description Read what an invitation offers, for the page to render before its holder decides.
          *
-         *     A ``POST`` with the token in the body, not a ``GET`` with it in the URL:
-         *     the token is a bearer credential, and a URL path is what an access log or
-         *     an intermediate proxy routinely retains.
+         *     Answers 404 for a link that opens nothing, which is the one answer a link
+         *     that was never valid, has lapsed, was canceled or was declined all get, so
+         *     its holder learns which from none of them.
          */
         post: operations["invitations-validate_invitation"];
         delete?: never;
@@ -2735,6 +2957,33 @@ export interface paths {
          */
         get: operations["key-get_key_budget"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/key/budget/limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Key Budget Limit
+         * @description Lower the calling key's own lifetime spending limit, or set one where it has none.
+         *
+         *     A key may only tighten itself: a limit that would be higher than the key's current one, or no limit at all
+         *     (``limit_usd`` null), is refused with 403 ``key_limit_needs_approval``. That change is its holder's, made
+         *     in a browser with ``otari limit <usd>``, so a key that leaks, or an agent that holds one, cannot widen
+         *     what it may spend. When the key's limit is a budget shared with other keys or members, the lower is refused
+         *     with 409 ``key_limit_shared`` and nothing changes: only an admin changes a shared budget, in the dashboard.
+         *     Answers with what ``GET /key/budget`` then reports.
+         */
+        put: operations["key-put_key_budget_limit"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2819,6 +3068,9 @@ export interface paths {
          *     on first use. Keys without an explicit owner therefore share one identity, and so share budget,
          *     usage, and files.
          *
+         *     Where the deployment sets ``max_api_key_lifetime_days``, the key needs an expiry no later
+         *     than its creation plus that many days, and a later one, or none, is refused with 400.
+         *
          *     ``workspace_id`` names a workspace in the caller's organization, and omitting
          *     it mints into that organization's default workspace. A key resolves that
          *     organization's provider credentials and bills there, so minting into another
@@ -2886,7 +3138,10 @@ export interface paths {
          * Update Key
          * @description Update an API key in the caller's organization.
          *
-         *     Requires master key authentication.
+         *     Requires master key authentication. Where the deployment sets
+         *     ``max_api_key_lifetime_days``, an ``expires_at`` later than the key's creation plus that
+         *     many days, and later than the expiry it holds, is refused with 400, as is clearing an
+         *     expiry the key has. A key with no expiry may be given one at most that many days from now.
          */
         patch: operations["keys-update_key"];
         trace?: never;
@@ -3400,6 +3655,9 @@ export interface paths {
          *     encrypted for the enclave, and a plain request never reaches it. A model only
          *     such offerings serve is marked `private_only`. They are listed where the
          *     caller's organization allows private inference.
+         *
+         *     A model a request tries first on the organization's own provider key is marked
+         *     `own_key`, for a caller acting in one workspace.
          */
         get: operations["models-list_models"];
         put?: never;
@@ -3435,6 +3693,10 @@ export interface paths {
          *     the call does not wait on a slow or unreachable provider. Each provider
          *     carries the ``checked_at`` its result was produced at; a null one has not been
          *     dialed yet. Pass ``refresh=true`` to force a live re-dial of every provider.
+         *     An access token may not: it is refused on ``refresh=true``, on a configuration
+         *     that dials on every read (``model_cache_ttl_seconds`` 0 or ``model_discovery``
+         *     off), and on a provider the cache holds nothing for yet, since reading the
+         *     cache never covers the cost of those.
          */
         get: operations["models-list_discoverable_models"];
         put?: never;
@@ -3833,6 +4095,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/me/audit-events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Organization Audit Events
+         * @description Who changed which key, budget, guardrail, member, policy or other audited setting in your
+         *     organization, newest first. Organization owners and admins only.
+         */
+        get: operations["audit-list_organization_audit_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/me/audit-events/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Organization Audit Events
+         * @description Every matching audit event in your organization as CSV, newest first. Organization owners
+         *     and admins only.
+         */
+        get: operations["audit-export_organization_audit_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/me/automatic-fallbacks": {
         parameters: {
             query?: never;
@@ -3849,12 +4153,9 @@ export interface paths {
          *     such a request tries them before automatic selection reorders it, each with
          *     its input price for this organization and who runs the built-in tools on it,
          *     beside its traffic: how many requests a backup served, and how many named one
-         *     offering or a policy instead, by API key and provider. The traffic is the
-         *     workspaces the caller may see in their active organization, by the rule the
-         *     organization's usage reads use. ``sent_by`` names the keys, and
-         *     ``api_key_id`` narrows to them, only among the requests the caller may see
-         *     as someone's: everyone's to an owner or admin, a workspace's to its own
-         *     owners and admins, and otherwise the caller's own.
+         *     offering or a policy instead, by API key and provider. The counts and keys
+         *     cover the caller's own requests and all requests in workspaces they manage,
+         *     and ``api_key_id`` narrows them to those keys.
          */
         get: operations["routing-list_automatic_fallbacks"];
         put?: never;
@@ -4262,6 +4563,8 @@ export interface paths {
          *     workspace must be visible to the caller (a member of it, or an organization
          *     owner/admin, who see every workspace). A ``user_id`` naming anyone else is
          *     refused with 403, as is a viewer of the workspace. The secret is returned once.
+         *     Where the deployment sets ``max_api_key_lifetime_days``, the key needs an expiry no
+         *     later than its creation plus that many days, and a later one, or none, is refused with 400.
          *
          *     A service key is the organization's rather than the caller's: only an
          *     organization owner or admin may create one, its end-user budgets must be
@@ -4318,6 +4621,11 @@ export interface paths {
         /**
          * Update Own Key
          * @description Update a key the caller may touch: their own, or for an owner or admin one of the organization's.
+         *
+         *     Where the deployment sets ``max_api_key_lifetime_days``, an ``expires_at`` later than
+         *     the key's creation plus that many days, and later than the expiry it holds, is refused
+         *     with 400, as is clearing an expiry the key has. A key with no expiry may be given one at
+         *     most that many days from now.
          */
         patch: operations["organization-keys-update_own_key"];
         trace?: never;
@@ -4712,22 +5020,36 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Active Organization Member Invitations
+         * @description List the unanswered invitations of the caller's active organization, oldest first.
+         *
+         *     Organization owners and admins read every invitation. An owner or admin of
+         *     a workspace who does not manage the organization may read those to their
+         *     workspace by passing ``workspace_id``: each shows that workspace's placement
+         *     alone, and ``resend`` refuses them with ``organization_admins_only``. An
+         *     invitation stays listed once its deadline has passed, so an admin can see
+         *     what lapsed and give it a fresh link.
+         *
+         *     ``resend`` answers this caller rather than the organization: the owner-only
+         *     rule reads the caller's role, so one answer does not serve two callers.
+         */
+        get: operations["organizations-list_active_organization_member_invitations"];
         put?: never;
         /**
          * Invite Active Organization Member
-         * @description Invite an address to the caller's active organization by email.
+         * @description Invite an address to the caller's active organization. Organization owners and admins only.
          *
-         *     Organization owners and admins only. The membership lands ``invited``
-         *     rather than ``active``: it becomes active once the recipient accepts
-         *     (``POST /api/v1/invitations/accept``). When the email did not go out
-         *     (``mail_sent`` is false: mail is not configured, the send failed, or the
-         *     invitation mail limit was reached), the response carries the accept link so
-         *     the caller can share it themselves, except under
-         *     ``open_signup`` to a caller who is not a deployment operator, whose invitee
-         *     accepts from their pending invitations once signed in. An address whose
-         *     invitation is still pending is refused; reissue that invitation to send a
-         *     new link.
+         *     Nothing is recorded against the address until it answers: the invitation is
+         *     the whole record, and the membership is written when the invitee joins
+         *     (``POST /api/v1/invitations/accept``).
+         *
+         *     ``accept_link`` is carried only where this deployment cannot send the link
+         *     to the invitee, for the caller to hand over themselves. The response says
+         *     nothing about whether a message arrived, because no sender can.
+         *
+         *     An address this organization has already invited is refused. Send that
+         *     invitation again instead.
          */
         post: operations["organizations-invite_active_organization_member"];
         delete?: never;
@@ -4749,13 +5071,10 @@ export interface paths {
          * Bulk Invite Active Organization Members
          * @description Invite several addresses to the caller's active organization at once.
          *
-         *     Organization owners and admins only. Every address gets the same role and
-         *     workspace assignments. Each one is checked as ``POST /me/member-invitations``
-         *     would check it, and an address that is refused lands in ``failed`` with the
-         *     reason rather than failing the request, so the answer is 200 even when some
-         *     or all were refused. Each invited entry carries its own ``mail_sent``, and
-         *     its accept link when that is false, on the terms ``POST /me/member-invitations``
-         *     returns one.
+         *     Organization owners and admins only. Every address is offered the same role
+         *     and the same workspaces. An address that is refused lands in ``refused``
+         *     with its reason rather than failing the request, so the answer is 200 even
+         *     where every one of them was refused.
          */
         post: operations["organizations-bulk_invite_active_organization_members"];
         delete?: never;
@@ -4775,19 +5094,19 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Revoke Active Organization Member Invitation
-         * @description Revoke an unaccepted invitation, pending or expired. Organization owners and admins only.
+         * Cancel Active Organization Member Invitation
+         * @description Cancel an unanswered invitation, within its deadline or past it. Organization owners and admins only.
          *
-         *     Suspends the paired membership rather than deleting it, the same as
-         *     removing an active member: re-inviting the same address later revives it.
+         *     The link stops working. Nothing is left behind, so the same address can be
+         *     invited again.
          */
-        delete: operations["organizations-revoke_active_organization_member_invitation"];
+        delete: operations["organizations-cancel_active_organization_member_invitation"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/v1/organizations/me/member-invitations/{invitation_id}/reissue": {
+    "/api/v1/organizations/me/member-invitations/{invitation_id}/resend": {
         parameters: {
             query?: never;
             header?: never;
@@ -4797,15 +5116,15 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Reissue Active Organization Member Invitation
-         * @description Give a pending or expired invitation a new accept link. Organization owners and admins only.
+         * Resend Active Organization Member Invitation
+         * @description Send an invitation again, with a fresh link and a fresh deadline. Organization owners and admins only.
          *
-         *     The old link stops working. The new one is emailed as an invitation is, and
-         *     returned in ``accept_link`` when it was not, on the terms
-         *     ``POST /me/member-invitations`` returns one. Where the link was neither emailed
-         *     nor returned, the invitee accepts from their pending invitations once signed in.
+         *     The old link stops working. How many times an invitation may be sent again,
+         *     and how long the caller waits between sends, are the organization's own
+         *     limits, and the list says which of them stops a resend before the caller
+         *     asks for one.
          */
-        post: operations["organizations-reissue_active_organization_member_invitation"];
+        post: operations["organizations-resend_active_organization_member_invitation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4826,6 +5145,8 @@ export interface paths {
          *     ``search`` narrows the page and the count together, so a caller offering
          *     these members as options can ask for the matches instead of filtering
          *     whatever page it happened to fetch.
+         *
+         *     The views are exclusive: no member is in two of them.
          */
         get: operations["organizations-list_active_organization_members"];
         put?: never;
@@ -4855,12 +5176,32 @@ export interface paths {
         head?: never;
         /**
          * Update Active Organization Member
-         * @description Change a member's role or status. Organization owners and admins only.
-         *
-         *     On a deployment with ``open_signup`` on, only a deployment operator may make
-         *     active a member who never accepted an invitation (403 for anyone else).
+         * @description Change a member's role. Organization owners and admins only.
          */
         patch: operations["organizations-update_active_organization_member"];
+        trace?: never;
+    };
+    "/api/v1/organizations/me/members/{organization_member_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Active Organization Member
+         * @description Restore a member an owner or admin removed. Organization owners and admins only.
+         *
+         *     Refused with 409 for a membership that anything other than a removal by an owner or admin
+         *     ended. A membership that has not ended, and that the caller may manage, is returned unchanged.
+         */
+        post: operations["organizations-restore_active_organization_member"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/organizations/me/memberships": {
@@ -4910,100 +5251,6 @@ export interface paths {
          * @description Drop the organization's override of a model. Organization owners and admins only.
          */
         delete: operations["model-overrides-clear_organization_model_override"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/organizations/me/pending-memberships": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Caller Pending Memberships
-         * @description List the organization invitations still awaiting the caller.
-         *
-         *     The invitee's side of the invitation flow, where ``/me/member-invitations``
-         *     is the admin's. Not to be confused with ``GET /me/memberships``, which
-         *     lists the organizations the caller is already an active member of and
-         *     deliberately omits an ``invited`` one.
-         *
-         *     Takes no token, unlike ``/api/v1/invitations/*``: those are public because the
-         *     recipient of an emailed link holds nothing else to prove anything with,
-         *     while this caller is authenticated as the addressee and the membership's
-         *     own ``user_id`` is what scopes the answer. An invitation whose deadline has
-         *     passed is omitted rather than listed as unactionable.
-         */
-        get: operations["organizations-list_caller_pending_memberships"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/organizations/me/pending-memberships/{organization_member_id}/accept": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Accept Caller Pending Membership
-         * @description Accept an invitation addressed to the caller, resolving it to an active membership.
-         *
-         *     Does the same work as ``POST /api/v1/invitations/accept``, including the
-         *     workspace assignments parked at invite time. Addressed by membership id
-         *     rather than by token: the caller is already the addressee, so a token would
-         *     add nothing their session does not carry. It answers the membership alone,
-         *     because the next step that route carries is for a visitor whose only
-         *     credential is a link.
-         *
-         *     Idempotent for any membership the caller already holds ``active``, which is
-         *     what two clicks before the list refreshes produces: it answers that
-         *     membership's organization and role rather than a 404 for an action that
-         *     worked. Deliberately not narrowed to memberships that got there by
-         *     accepting, which would cost a lookup to tell the two apart and answer a
-         *     caller nothing they cannot already read from ``GET /me/memberships``.
-         *
-         *     Answers 404 for a membership that is not the caller's own, whether or not
-         *     it exists, and for one of theirs that is neither ``active`` nor holding an
-         *     invitation. An invitation that has lapsed answers 400.
-         */
-        post: operations["organizations-accept_caller_pending_membership"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/organizations/me/pending-memberships/{organization_member_id}/decline": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Decline Caller Pending Membership
-         * @description Decline an invitation addressed to the caller.
-         *
-         *     Lands the pair where a revoke does: the invitation cancelled and the
-         *     membership suspended rather than deleted, which is what stops the emailed
-         *     link from later reviving a declined invitation. A future invite to the same
-         *     address revives the membership.
-         */
-        post: operations["organizations-decline_caller_pending_membership"];
-        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -5120,6 +5367,36 @@ export interface paths {
          *     overrides that either way. ``null`` returns to the default.
          */
         put: operations["organizations-set_private_inference"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/me/provider-filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Organization Provider Filters
+         * @description The provider and model maker filters the caller's organization applies to every workspace.
+         *
+         *     Organization owners and admins only.
+         */
+        get: operations["organization-provider-filters-get_organization_provider_filters"];
+        /**
+         * Set Organization Provider Filters
+         * @description Allow or block providers and model makers across every workspace in the caller's organization.
+         *
+         *     Organization owners and admins only. Lists are trimmed, lowercased and deduplicated, and a hosted
+         *     region-pinned name is stored as its provider. Omitted fields keep their stored list; an empty list
+         *     or null clears one. A provider or model maker may not be both allowed and blocked.
+         */
+        put: operations["organization-provider-filters-set_organization_provider_filters"];
         post?: never;
         delete?: never;
         options?: never;
@@ -5386,6 +5663,87 @@ export interface paths {
          * @description Restore an archived key. Organization owners and admins only.
          */
         post: operations["provider-keys-restore_org_provider_key"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/me/receipts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Receipts
+         * @description What each Git branch cost, dearest first, within what the caller's membership lets them see.
+         *
+         *     A branch's cost is the usage of every agent session that reported working
+         *     on it, from that report until the session's next one. What a session used
+         *     before its first report counts toward its first branch. Usage outside a
+         *     session, usage imported from elsewhere, and sessions that reported nothing
+         *     are in no receipt, so the receipts need not add up to the spend. With no
+         *     dates, the last 30 days. `has_more` says a further page follows this one.
+         *
+         *     `with_budget` adds the caller's own budget to each branch they worked on or
+         *     set a budget for, whoever else the row counts. A budget counts the caller's
+         *     spend on the branch as far back as reports are kept, so it need not match
+         *     the row's cost.
+         */
+        get: operations["receipts-list_receipts"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/me/receipts/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Own Task Budget
+         * @description Set what the caller means to spend on one of their own branches, or remove it with a null `limit_usd`.
+         *
+         *     The budget is the caller's alone: nobody sets one for someone else. It is
+         *     kept in the workspace the caller last reported the branch in, which is
+         *     where their agent reads it.
+         */
+        put: operations["receipts-set_own_task_budget"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/organizations/me/receipts/detail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Receipt
+         * @description One branch's cost by model and by agent session, within what the caller's membership lets them see.
+         *
+         *     A query parameter names the branch rather than a path segment, because a
+         *     branch name holds slashes. A branch with no usage row in scope answers 404,
+         *     whether or not it exists elsewhere; a branch whose usage cost nothing is
+         *     still answered.
+         */
+        get: operations["receipts-read_receipt"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5821,6 +6179,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/me/traces/count/by-user": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Traces By User
+         * @description Count the agent sessions that match, per user. Sessions that name no user are left out.
+         */
+        get: operations["organization-traces-count_traces_by_user"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/me/traces/requests/{request_id}": {
         parameters: {
             query?: never;
@@ -6012,6 +6390,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/organizations/me/usage/cost": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Organization Usage Cost
+         * @description Total cost over the same bounded window and visible requests as the organization summary.
+         */
+        get: operations["organization-usage-organization_usage_cost"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/organizations/me/usage/count": {
         parameters: {
             query?: never;
@@ -6121,11 +6519,11 @@ export interface paths {
          * Organization Usage Summary
          * @description Aggregate spend, tokens and request volume for the caller's organization.
          *
-         *     The tenant-scoped counterpart of ``GET /api/v1/usage/summary``, running the same
-         *     aggregation over a narrower row set: the same bounded window, the same
-         *     breakdowns, the same ``dimensions`` selector for paying only for the passes a
-         *     caller reads. The breakdown by user names the people inside the caller's own
-         *     scope, which is the roster they can already read.
+         *     Organization owners and admins see all usage in the organization. Everyone
+         *     else sees their own usage across their workspaces plus all other usage in
+         *     workspaces where they are an owner or admin. Members and viewers see only
+         *     their own usage in each workspace they do not manage. The same scope applies
+         *     to the log, count, series and user and API key breakdowns.
          */
         get: operations["organization-usage-organization_usage_summary"];
         put?: never;
@@ -6996,7 +7394,10 @@ export interface paths {
          *     when its credentials can list models. Results are served from the discovery
          *     cache (cheap enough to poll), so ``checked_at`` reflects when each provider
          *     was actually dialed. Pass ``refresh=true`` to force a live re-dial of every
-         *     provider.
+         *     provider. An access token may not: it is refused on ``refresh=true``, on a
+         *     configuration that dials on every read (``model_cache_ttl_seconds`` 0 or
+         *     ``model_discovery`` off), and on a provider the cache holds nothing for yet,
+         *     since reading the cache never covers the cost of those.
          *
          *     A provider whose backend serves no model-listing endpoint cannot be verified
          *     this way, but it is not unreachable either: it is reported with
@@ -7107,8 +7508,8 @@ export interface paths {
          * Create Response
          * @description OpenAI-compatible Responses endpoint.
          *
-         *     Supports MCP tool-use loops, sandboxed code execution, and SearXNG
-         *     web_search.
+         *     Supports MCP tool-use loops, sandboxed code execution, web search, and file search
+         *     over the vector stores the calling key reaches (``file_search`` or ``otari_file_search``).
          */
         post: operations["responses-create_response"];
         delete?: never;
@@ -7431,12 +7832,15 @@ export interface paths {
         };
         /**
          * List All Search Tools
-         * @description List every search instance ``POST /api/v1/search`` can name, or with ``?kind=fetch`` every fetch instance.
+         * @description List search tool instances, or fetch tool instances with ``?kind=fetch``.
          *
-         *     ``stored`` are the editable rows written through this API; ``config`` are the
-         *     config-file entries, which are still honored and are reported so the operator
-         *     can see the whole set, ``builtin_fetch`` first among the fetch instances. Keys
-         *     are never returned, only ``last4``.
+         *     ``stored`` contains editable rows for the requested kind in ascending name order.
+         *     When ``has_more`` is true, add the number of returned stored rows to ``skip`` to
+         *     request the next page. ``stored_total`` counts stored rows across all pages.
+         *     ``config`` contains all config-file entries for the requested kind, with
+         *     ``builtin_fetch`` first for fetch. An entry is marked ``shadowed`` when a stored
+         *     tool of the same kind and name takes precedence, even if it is on another page.
+         *     For API keys, the response exposes only ``last4``.
          */
         get: operations["search-tools-list_all_search_tools"];
         put?: never;
@@ -8100,7 +8504,9 @@ export interface paths {
          *
          *     Called with an API key, a tool its workspace does not allow is listed as
          *     unavailable, and so is a tool that runs on the deployment's account while
-         *     the key's organization has no funds. Every other `tools[]` entry, including
+         *     the key's organization has no funds. File search runs on the Responses API
+         *     only, for an API key, and claims OpenAI's `file_search` only when it names
+         *     vector stores the key reaches. Every other `tools[]` entry, including
          *     provider-native keywords not listed here, is forwarded to the upstream
          *     provider untouched. Web search and web fetch also say whether their direct
          *     endpoints would run a call from this caller.
@@ -8190,6 +8596,26 @@ export interface paths {
          * @description Count the agent sessions that match.
          */
         get: operations["traces-count_traces"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/traces/count/by-user": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Count Traces By User
+         * @description Count the agent sessions that match, per user. Sessions that name no user are left out.
+         */
+        get: operations["traces-count_traces_by_user"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8520,11 +8946,18 @@ export interface paths {
          *     key sees any. Returns 404 until the request has settled (its rows are written
          *     by a background writer, so a lookup made the instant a stream closes can
          *     precede them), and for an id that is unknown or belongs to another key, with
-         *     no way to tell those apart. A stream that failed, including one the provider
-         *     cut, always writes an error row. A stream the client abandoned before the
-         *     provider reported usage, with no gateway tool work, writes a row only under
-         *     the ``estimate`` policy, billed on an estimate, and settles as
-         *     ``incomplete``; otherwise it writes none, so its id stays 404.
+         *     no way to tell those apart. A stream that failed while its client was
+         *     connected, including one the provider cut, always writes an error row. A
+         *     stream the client abandoned on a model that may reason (or one models.dev
+         *     does not describe) is read on for the final usage the provider reports,
+         *     unless the request runs a gateway tool loop. Without that final usage, it
+         *     or a stream abandoned during a gateway tool loop is billed its hold under
+         *     the ``estimate`` and ``fail`` policies, settling as ``incomplete``. Any
+         *     other stream abandoned before the provider reported usage, with no gateway
+         *     tool work, on a model priced per token, writes a row only under the
+         *     ``estimate`` policy, billed on an estimate, and settles as ``incomplete``;
+         *     otherwise it writes none, so its id stays 404. On a model priced per
+         *     request it always writes one, charged the flat rate.
          */
         get: operations["usage-get_request_settlement"];
         put?: never;
@@ -8755,6 +9188,184 @@ export interface paths {
         get: operations["users-get_user_usage"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vector_stores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Vector Stores
+         * @description List the vector stores the key reaches: the workspace's shared ones, and its user's private ones.
+         */
+        get: operations["vector-stores-list_vector_stores"];
+        put?: never;
+        /**
+         * Create Vector Store
+         * @description Create a vector store in the key's workspace, pinned to an embedding model.
+         *
+         *     The store is private to the key's user unless ``visibility`` is ``workspace``, an Otari addition an OpenAI
+         *     client sends through ``extra_body``.
+         *     The model is ``embedding_model``, else the default of the workspace's vector database connection, else the
+         *     deployment's. When its dimension is known the store's collection is created in the database at once.
+         *     ``file_ids`` are attached as ``POST /vector_stores/{id}/files`` would.
+         */
+        post: operations["vector-stores-create_vector_store"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vector_stores/{vector_store_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Vector Store
+         * @description Retrieve a vector store.
+         */
+        get: operations["vector-stores-get_vector_store"];
+        put?: never;
+        /**
+         * Modify Vector Store
+         * @description Change a vector store's name, metadata, expiry or visibility. Its embedding model cannot be changed (400).
+         *
+         *     Only the store's creator may change ``visibility``; anyone else may not (403), and nothing is changed. Sending
+         *     the visibility the store already has changes nothing and is accepted from anyone who reaches it. A shared store
+         *     turns private only once every file in it is the creator's own in the Files API (409 otherwise): remove the files
+         *     others attached first.
+         */
+        post: operations["vector-stores-modify_vector_store"];
+        /**
+         * Delete Vector Store
+         * @description Delete a vector store. Answers without reaching the vector database.
+         *
+         *     Otari's records of the store go at once, which stops its ingestion. A worker then drops its collections in the
+         *     vector database, once more after any write already sent could have landed, and retries a failed drop for a
+         *     day before listing it under the workspace's forgotten stores. The files themselves stay in the Files API.
+         */
+        delete: operations["vector-stores-delete_vector_store"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vector_stores/{vector_store_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Vector Store Files
+         * @description List the files attached to a vector store.
+         */
+        get: operations["vector-stores-list_vector_store_files"];
+        put?: never;
+        /**
+         * Create Vector Store File
+         * @description Attach a file to a vector store. The file must be one the Files API serves this key, and the key must
+         *     hold ``vector-stores:write``, ``files:read`` and ``inference:run`` (403 otherwise), since the file is
+         *     embedded on its behalf.
+         *
+         *     The file is queued for ingestion and answered as ``in_progress``. Attaching again a file whose ingestion
+         *     failed on something that may pass (a timeout, an outage, a spent budget) resumes it after the chunks
+         *     already embedded, while they are kept (``vector_store_ingestion_kept_chunks_days``). Omit both
+         *     ``chunking_strategy`` and ``attributes`` to resume: a request with either one answers 409. A resume starts
+         *     from the first chunk, so every chunk is embedded, and billed, again, when the file's text, attributes or
+         *     chunking changed since the last chunks were kept.
+         *
+         *     Attaching again answers 409 after every other failure: the file itself was refused; the key is gone, revoked,
+         *     expired, short of a scope or now another user's; a country list or the provider refused the call; the model
+         *     refuses the store's dimension or no longer resolves; or the store's collection is missing or does not match. It
+         *     also does once the retention sweep has started deleting the kept chunks. Remove the file and attach it anew. A
+         *     file or store whose removal is under way answers 409 until that removal is finished.
+         *
+         *     A store is pinned to the model its embedding model name first reached for a file. Once that model no longer
+         *     resolves on the deployment (its provider instance removed, say), each file fails at its next embedding call,
+         *     Otari tries to delete its chunks, and attaching it again answers 409 like any failure that cannot pass. A file
+         *     that fails this way part way through was already billed for the batches embedded before it.
+         */
+        post: operations["vector-stores-create_vector_store_file"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vector_stores/{vector_store_id}/files/{file_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Vector Store File
+         * @description Retrieve a file attached to a vector store.
+         */
+        get: operations["vector-stores-get_vector_store_file"];
+        put?: never;
+        /**
+         * Update Vector Store File
+         * @description Replace the attributes of a file attached to a vector store.
+         *
+         *     This changes Otari's record of the file. The file's chunks in the vector database keep the attributes it had
+         *     when they were written: remove the file and attach it again to change those.
+         */
+        post: operations["vector-stores-update_vector_store_file"];
+        /**
+         * Delete Vector Store File
+         * @description Remove a file from a vector store. Answers without reaching the vector database.
+         *
+         *     The attachment goes at once, which stops its ingestion, and the file can be attached again straight away. A
+         *     worker then deletes the chunks it wrote, once more after any write already sent could have landed, and retries
+         *     a failed delete for a day before listing it under the workspace's forgotten stores. A file attached again is
+         *     written under a new generation, which that delete never touches. The file itself stays in the Files API.
+         */
+        delete: operations["vector-stores-delete_vector_store_file"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/vector_stores/{vector_store_id}/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Search Vector Store
+         * @description Search a vector store for the chunks most relevant to ``query``. One result per matching chunk, best first.
+         *
+         *     The key needs ``files:read`` and ``inference:run`` as well (403 otherwise): results carry the files' text,
+         *     and the query is embedded with the model the store is pinned to and billed as the key's own embeddings call,
+         *     under the same budgets and model rules. A key that reaches the store reads the text of every
+         *     file attached to it, whoever attached it, as long as the Files API still serves the file (a deleted or
+         *     expired file is not searched). Hybrid search runs
+         *     where the database supports it, vector search otherwise; ``search_mode`` says which ran. Filters support
+         *     ``eq`` and ``in``, joined by ``and`` and ``or``, on the
+         *     attributes each file has now; other operators answer 400. Only chunks of completed files
+         *     are returned. ``rewrite_query: true``, a query longer than 8000 characters and a list of more than one query
+         *     answer 400. Every ``ranker`` means the database's own order: Otari does not re-rank.
+         */
+        post: operations["vector-stores-search_vector_store"];
         delete?: never;
         options?: never;
         head?: never;
@@ -9913,6 +10524,10 @@ export interface paths {
         /**
          * Remove Workspace Member
          * @description Remove a member from a workspace. Idempotent.
+         *
+         *     An organization owner or admin is removed only by someone who outranks them in the organization:
+         *     an organization owner for an owner, an organization owner or admin for an admin. A workspace
+         *     owner or admin who is neither is refused.
          */
         delete: operations["workspaces-remove_workspace_member"];
         options?: never;
@@ -9920,8 +10535,44 @@ export interface paths {
         /**
          * Update Workspace Member Role
          * @description Change a workspace member's role.
+         *
+         *     An organization owner's or admin's workspace role is changed only by someone who outranks them in
+         *     the organization: an organization owner for an owner, an organization owner or admin for an admin.
+         *     A workspace owner or admin who is neither is refused.
          */
         patch: operations["workspaces-update_workspace_member_role"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/provider-filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workspace Provider Filters
+         * @description The workspace's provider and model maker filters, with its organization's read-only.
+         *
+         *     Any member of the workspace may read it.
+         */
+        get: operations["workspace-hosted-providers-get_workspace_provider_filters"];
+        /**
+         * Set Workspace Provider Filters
+         * @description Allow or block providers and model makers for this workspace.
+         *
+         *     An organization owner/admin, or an owner/admin of this workspace, may write it. The lists only
+         *     narrow what the organization allows: its own filters always apply. Lists are trimmed, lowercased
+         *     and deduplicated, and a hosted region-pinned name is stored as its provider. Omitted fields keep
+         *     their stored list; an empty list or null clears one. A provider or model maker may not be both
+         *     allowed and blocked.
+         */
+        put: operations["workspace-hosted-providers-set_workspace_provider_filters"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/workspaces/{workspace_id}/provider-keys": {
@@ -10113,6 +10764,163 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspaces/{workspace_id}/vector-database": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Vector Database Connection
+         * @description The workspace's vector database connection, without its key. Any member of the workspace may read it.
+         */
+        get: operations["vector-stores-get_vector_database_connection"];
+        /**
+         * Put Vector Database Connection
+         * @description Connect the workspace's vector database, or replace the connection. Workspace owners and admins only.
+         *
+         *     ``api_base`` must reach public addresses only. A connection that vector stores use cannot move to another
+         *     database; only its key and defaults can change.
+         */
+        put: operations["vector-stores-put_vector_database_connection"];
+        post?: never;
+        /**
+         * Delete Vector Database Connection
+         * @description Remove the workspace's connection. Refused (409) while vector stores use it. Workspace owners and admins only.
+         */
+        delete: operations["vector-stores-delete_vector_database_connection"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Vector Database Connection
+         * @description Change the fields sent. Workspace owners and admins only.
+         *
+         *     A new ``api_base`` on a connection that holds a key needs that key in the same request.
+         */
+        patch: operations["vector-stores-update_vector_database_connection"];
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/vector-database/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Vector Database Connection
+         * @description Ask the database what it can do and record the answer. Workspace owners and admins only.
+         *
+         *     An unreachable database is a failed test, not an error: ``last_probe.ok`` is false and ``last_probe.error``
+         *     names the kind of failure.
+         */
+        post: operations["vector-stores-test_vector_database_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/vector-stores": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Managed Vector Stores
+         * @description Every vector store of the workspace, private ones included. Workspace owners and admins only.
+         *
+         *     Says that each store exists, who created it and how much it holds, so a manager can delete or forget one its
+         *     creator can no longer reach. It serves no file of any store, and a private store's ``name`` is null: managers
+         *     have no route to a private store's contents.
+         */
+        get: operations["vector-stores-list_managed_vector_stores"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/vector-stores/forgotten": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Forgotten Vector Stores
+         * @description One page of the records forgotten stores left in the workspace. Any member of the workspace may read them.
+         *
+         *     Owners and admins read every record; anyone else, those of shared stores and of the private stores they created.
+         *
+         *     Once the workspace is deleted its records are read through ``GET /forgotten-vector-stores``, by the operator.
+         */
+        get: operations["vector-stores-list_forgotten_vector_stores"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/vector-stores/{vector_store_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Managed Vector Store
+         * @description Delete any vector store of the workspace, private ones included. Workspace owners and admins only.
+         *
+         *     The same delete as ``DELETE /vector_stores/{id}``: Otari's records go at once, and a worker drops the
+         *     collections afterwards.
+         */
+        delete: operations["vector-stores-delete_managed_vector_store"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspaces/{workspace_id}/vector-stores/{vector_store_id}/forget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Forget Vector Store
+         * @description Remove Otari's records of a store without reaching its vector database. Workspace owners and admins only.
+         *
+         *     For a store whose database is gone for good, without the day a delete spends retrying it. The store, its
+         *     files, chunk ids and jobs are removed.
+         *     Nothing in the database is deleted: the answer, kept and listed under ``/forgotten``, names the collections
+         *     where chunks may remain and the connection with its address, or, for a store on a former deployment database,
+         *     only the provider. A store on the deployment's database while that is still configured is refused (409).
+         */
+        post: operations["vector-stores-forget_vector_store"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspaces/{workspace_id}/web-search": {
         parameters: {
             query?: never;
@@ -10282,55 +11090,28 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** AcceptInvitationRequest */
-        AcceptInvitationRequest: {
-            /**
-             * Full Name
-             * @description Filled in only if not already set.
-             */
-            full_name?: string | null;
-            /**
-             * Password
-             * @description Sets the invited identity's password in the same step, where the preview answered a next_step of 'set_password'. Needs no mail: the link is the proof, whether it was emailed or an admin handed it over.
-             */
-            password?: string | null;
-            /**
-             * Terms Accepted
-             * @description Whether the caller accepted this deployment's terms.
-             * @default false
-             */
-            terms_accepted: boolean;
-            /** Token */
-            token: string;
-        };
         /**
-         * AcceptInvitationResultPublic
-         * @description What accepting through the link produced, and what it leaves the invitee to do.
-         *
-         *     No session and no token: ``next_step`` is the whole of what comes next.
+         * AcceptedInvitationPublic
+         * @description What an invitee joined, for the page that confirmed it.
          */
-        AcceptInvitationResultPublic: {
-            /** @description What the invited address does now that it has accepted. */
-            next_step: components["schemas"]["InvitationNextStep"];
-            /** Organization Name */
-            organization_name: string;
-            /** Role */
-            role: string;
+        AcceptedInvitationPublic: {
             /**
-             * Ways In
-             * @description What this deployment offers instead, where next_step names them, as the preview's ways_in says.
+             * Organization Id
+             * Format: uuid
+             * @description The organization they joined.
              */
-            ways_in: ("provider" | "password_reset")[];
-        };
-        /**
-         * AcceptedMembershipPublic
-         * @description The membership an accepted invitation produced.
-         */
-        AcceptedMembershipPublic: {
-            /** Organization Name */
+            organization_id: string;
+            /**
+             * Organization Name
+             * @description Its name.
+             */
             organization_name: string;
-            /** Role */
-            role: string;
+            /**
+             * Role
+             * @description The role they hold in it.
+             * @enum {string}
+             */
+            role: "owner" | "admin" | "member" | "viewer";
         };
         /**
          * AcceptedSnapshotResponse
@@ -10455,6 +11236,11 @@ export interface components {
          *     plaintext, like every other key this gateway mints.
          */
         ActivationApiKeyPublic: {
+            /**
+             * Expires At
+             * @description When the key stops working, in UTC ISO-8601, or null for never. Where the deployment sets max_api_key_lifetime_days, a new key expires at that limit, the latest it allows.
+             */
+            expires_at?: string | null;
             /** Key */
             key: string;
             /** Key Id */
@@ -10477,7 +11263,7 @@ export interface components {
              * Error Category
              * @description What kind of failure this was, for a failed attempt only. The dashboard renders its own sentence per category; the provider's own error text is never returned here.
              */
-            error_category?: ("invalid_request" | "configuration" | "policy" | "upstream" | "timeout" | "internal") | null;
+            error_category?: ("invalid_request" | "configuration" | "funding" | "policy" | "upstream" | "timeout" | "internal") | null;
             /** Latency Ms */
             latency_ms?: number | null;
             /**
@@ -10520,19 +11306,20 @@ export interface components {
         };
         /**
          * ActiveOrganizationMemberPublic
-         * @description A member row joined to the identity behind it, as the roster shows it.
+         * @description A member row joined to the identity behind it, as a member list shows it.
          *
-         *     Field-for-field the platform's shape, so the ported roster page is not
+         *     Field-for-field the platform's shape, so the ported member page is not
          *     rewritten around a new contract, except that ``email`` is nullable here (a
          *     local operator identity has no sign-in address).
-         *
-         *     ``invitation_id`` and ``invitation_expires_at`` name an ``invited`` row's
-         *     current invitation, which may have expired, so the roster can offer to
-         *     revoke or reissue it.
          *
          *     ``is_sso_account`` records how the account came about, not whether the
          *     connection still admits it: an organization that repoints or drops its
          *     connection leaves the account provisioned by one and unable to sign in.
+         *
+         *     ``ended_reason`` says why a membership ended, and is null where the caller does
+         *     not manage the organization. Withheld rather than zeroed, because a null would
+         *     otherwise read as a membership nobody removed, and because it says that a named
+         *     person refused an invitation.
          *
          *     ``attribution_user_id`` is the addition the platform has no counterpart for.
          *     Keys, budgets, and usage attach to the gateway's string-keyed ``users`` row,
@@ -10560,15 +11347,13 @@ export interface components {
             created_at: string;
             /** Email */
             email?: string | null;
+            /**
+             * Ended Reason
+             * @description Why this membership grants nothing, for a caller who manages the organization. Null for a membership that has not ended, and for every caller who does not manage it.
+             */
+            ended_reason?: ("invitation_declined" | "invitation_revoked" | "removed_by_admin") | null;
             /** Full Name */
             full_name?: string | null;
-            /**
-             * Invitation Expires At
-             * @description When the invitation in invitation_id expires, or expired. Null when there is none.
-             */
-            invitation_expires_at?: string | null;
-            /** Invitation Id */
-            invitation_id?: string | null;
             /**
              * Is Sso Account
              * @description Whether an organization's own OIDC connection provisioned this member's account. Such an account is created with no sign-in address, so email is null until one is set.
@@ -10588,12 +11373,20 @@ export interface components {
             /** Workspaces */
             workspaces?: components["schemas"]["MemberWorkspacePlacementPublic"][];
         };
-        /** ActiveOrganizationMemberUpdateRequest */
+        /**
+         * ActiveOrganizationMemberUpdateRequest
+         * @description What an owner or admin may change about a member.
+         *
+         *     Not their status: a status is the result of an act, so each direction is its
+         *     own request. Removal ends a membership, restoring brings one back, and the
+         *     holder accepts their own invitation.
+         *
+         *     NOTE: Extra fields are refused rather than ignored, so a caller still sending a
+         *     status is told rather than answered with a change that did not happen.
+         */
         ActiveOrganizationMemberUpdateRequest: {
             /** Role */
             role?: ("owner" | "admin" | "member" | "viewer") | null;
-            /** Status */
-            status?: ("active" | "suspended") | null;
         };
         /** ActiveOrganizationMembersPublic */
         ActiveOrganizationMembersPublic: {
@@ -11496,6 +12289,100 @@ export interface components {
             /** Voice */
             voice: string;
         };
+        /** AuditActorPublic */
+        AuditActorPublic: {
+            /**
+             * Email
+             * @description That person's current email address; null once the account is gone.
+             */
+            email: string | null;
+            /**
+             * Key Id
+             * @description The API key that made the change, when one did.
+             */
+            key_id: string | null;
+            /**
+             * Kind
+             * @description How the change was authenticated: 'session' (dashboard sign-in), 'master_key', 'api_key', or 'system' (a worker or the config.yml sync at startup).
+             */
+            kind: string;
+            /**
+             * User Id
+             * @description The person who made the change; null for an API key or 'system'.
+             */
+            user_id: string | null;
+        };
+        /** AuditChangePublic */
+        AuditChangePublic: {
+            /**
+             * New
+             * @description The value after the change; null when deleted.
+             */
+            new: unknown;
+            /**
+             * Old
+             * @description The value before the change; null when created, or '<unloaded>' when it was not loaded.
+             */
+            old: unknown;
+        };
+        /** AuditEventListPublic */
+        AuditEventListPublic: {
+            /** Data */
+            data: components["schemas"]["AuditEventPublic"][];
+            /**
+             * Next Cursor
+             * @description Pass as ``cursor`` for the next, older page; null on the last.
+             */
+            next_cursor: number | null;
+        };
+        /**
+         * AuditEventPublic
+         * @description One change to an audited setting. A secret's value is never shown: it reads ``"<set>"`` or null.
+         */
+        AuditEventPublic: {
+            /**
+             * Action
+             * @description 'create', 'update' or 'delete'.
+             */
+            action: string;
+            actor: components["schemas"]["AuditActorPublic"];
+            /**
+             * Changes
+             * @description Each audited column the change touched.
+             */
+            changes: {
+                [key: string]: components["schemas"]["AuditChangePublic"];
+            };
+            /** Id */
+            id: number;
+            /**
+             * Occurred At
+             * Format: date-time
+             */
+            occurred_at: string;
+            /**
+             * Organization Id
+             * @description Null for a deployment-wide row.
+             */
+            organization_id: string | null;
+            /**
+             * Resource Id
+             * @description The changed row's primary key; a composite key is joined with commas.
+             */
+            resource_id: string;
+            /**
+             * Resource Type
+             * @description The table the changed row is in, such as 'api_keys' or 'budgets'.
+             */
+            resource_type: string;
+            /**
+             * Trace Id
+             * @description The trace of the request that made the change, when traced.
+             */
+            trace_id: string | null;
+            /** Workspace Id */
+            workspace_id: string | null;
+        };
         /**
          * AuthenticatePasskeyRequest
          * @description A completed sign-in ceremony.
@@ -11524,6 +12411,14 @@ export interface components {
              * @description An opaque CSRF value to keep for the length of the redirect, compare against the 'state' the provider returns, and send back with the authorization code. A callback whose state does not match the one held by the browser that started the flow should be abandoned by the client rather than sent here; one that does is checked again against this deployment's own record of it. The response also sets an HttpOnly cookie that the callback requires, so the exchange can only be completed from the browser this call was made from.
              */
             state: string;
+        };
+        /** AutoChunkingStrategy */
+        AutoChunkingStrategy: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "auto";
         };
         /**
          * AutomaticFallbackPublic
@@ -11988,16 +12883,22 @@ export interface components {
             vendor: string;
         };
         /**
-         * BulkInvitationFailurePublic
-         * @description An address the bulk invite could not invite, and why.
+         * BulkInvitationsPublic
+         * @description What inviting several addresses produced: every address submitted, in one of the two lists.
+         *
+         *     Both lists keep the order the addresses were given in.
          */
-        BulkInvitationFailurePublic: {
-            /** Code */
-            code?: string | null;
-            /** Detail */
-            detail: string;
-            /** Email */
-            email: string;
+        BulkInvitationsPublic: {
+            /**
+             * Issued
+             * @description The addresses that were invited.
+             */
+            issued: components["schemas"]["IssuedInvitationPublic"][];
+            /**
+             * Refused
+             * @description The addresses that were not, each with its reason.
+             */
+            refused: components["schemas"]["RefusedAddressPublic"][];
         };
         /**
          * BulkInviteOrganizationMembersRequest
@@ -12014,16 +12915,6 @@ export interface components {
             role: "owner" | "admin" | "member" | "viewer";
             /** Workspace Assignments */
             workspace_assignments?: components["schemas"]["WorkspaceAssignmentRequest"][] | null;
-        };
-        /**
-         * BulkInviteOrganizationMembersResultPublic
-         * @description What a bulk invite produced: one entry per submitted address, repeats included, in one of the two lists.
-         */
-        BulkInviteOrganizationMembersResultPublic: {
-            /** Failed */
-            failed: components["schemas"]["BulkInvitationFailurePublic"][];
-            /** Invited */
-            invited: components["schemas"]["InviteOrganizationMemberResultPublic"][];
         };
         /**
          * CacheRates
@@ -12122,9 +13013,9 @@ export interface components {
          *
          *     ``email`` and ``full_name`` are nullable for opposite reasons. A local
          *     operator identity has no address, because first boot provisions it with a
-         *     name and nothing to sign in with but the master key; an invited member has
-         *     no name until they claim the identity and supply one. So a shell has to be
-         *     ready to draw either one alone.
+         *     name and nothing to sign in with but the master key; an account created
+         *     without a name has none until its holder or their sign-in provider supplies
+         *     one. So a shell has to be ready to draw either one alone.
          */
         CallerIdentityPublic: {
             /**
@@ -12146,6 +13037,16 @@ export interface components {
              * @description Whether this identity holds a dashboard password. False for one that signs in only through an OAuth provider or a passkey, and for a roster entry nobody has claimed yet. PUT /api/v1/auth/password requires current_password from a cookie-authenticated caller exactly while this is true.
              */
             has_password: boolean;
+            /**
+             * Ip Consented At
+             * @description When this identity agreed that the deployment stores the IP address it consented from. Until then, its own keys and sessions are refused the providers in ip_consent_providers. Null while it has not agreed. PUT /api/v1/auth/profile/ip-consent gives or withdraws it.
+             */
+            ip_consented_at?: string | null;
+            /**
+             * Signs In With A Provider
+             * @description Whether this identity signs in through Google, GitHub or an organization's own connection. PUT /api/v1/auth/password refuses a first password while this is true, because the account signs in through that provider; a password it already holds can still be replaced. It is the caller's own identity, so this discloses nothing to anyone else.
+             */
+            signs_in_with_a_provider: boolean;
             /**
              * User Id
              * Format: uuid
@@ -12188,19 +13089,41 @@ export interface components {
         };
         /**
          * CallerWorkspaceMembershipPublic
-         * @description One workspace the caller belongs to, and their role in it.
+         * @description One workspace the caller was added to, and the role they were given in it.
          *
-         *     Carried on the membership context so the shell can populate its workspace
-         *     switcher and choose a default from the first authenticated call, rather than
-         *     listing workspaces and then asking for the caller's role in each. Only the
-         *     caller's own memberships appear, so this is not a directory of the
-         *     organization's workspaces: an admin sees the ones they joined, and the
-         *     workspace list endpoint remains the way to see the rest.
+         *     An organization owner or admin is a member of every workspace, added to it or
+         *     not: ``CallerWorkspacePublic`` lists those.
          */
         CallerWorkspaceMembershipPublic: {
             /** Name */
             name: string;
             /** Role */
+            role: string;
+            /**
+             * Workspace Id
+             * Format: uuid
+             */
+            workspace_id: string;
+        };
+        /**
+         * CallerWorkspacePublic
+         * @description One workspace the caller is a member of, with the role they act with there.
+         *
+         *     Carried on the membership context so the shell can populate its workspace
+         *     switcher and choose a default from the first authenticated call.
+         */
+        CallerWorkspacePublic: {
+            /**
+             * Inherited
+             * @description True when the caller was not added to this workspace and is a member of it as an owner or admin of the organization. The workspace's default limit for each person does not apply to them there.
+             */
+            inherited: boolean;
+            /** Name */
+            name: string;
+            /**
+             * Role
+             * @description The caller's role in this workspace. An owner or admin of the organization is at least an admin in every workspace, whatever role they were added with.
+             */
             role: string;
             /**
              * Workspace Id
@@ -12345,6 +13268,12 @@ export interface components {
             discovered: boolean;
             /** Family */
             family?: string | null;
+            /**
+             * Hidden By Provider Filters
+             * @description Whether the organization's or workspace's filters exclude every offering, so the model cannot be called. The prices are then every offering's.
+             * @default false
+             */
+            hidden_by_provider_filters: boolean;
             /**
              * Id
              * @description The catalog id, vendor-qualified where the vendor is known: `z-ai/glm-5.3`, else the bare slug.
@@ -12573,6 +13502,11 @@ export interface components {
              * @description The Otari routes its models.dev protocols map to, below the API base, in models.dev's order. `/decisions` and `/systemone` take only a `decision_providers` selector, not this one. Empty when not known: models.dev has no entry for the offering, or names no protocol Otari serves.
              */
             endpoints?: ("/chat/completions" | "/responses" | "/messages" | "/images/generations" | "/images/edits" | "/embeddings" | "/audio/speech" | "/audio/transcriptions" | "/systemone" | "/rerank" | "/decisions" | "/moderations" | "/videos")[];
+            /**
+             * Filtered By
+             * @description Whose filters exclude a `provider_filtered` offering: the organization's wherever both do.
+             */
+            filtered_by?: ("organization" | "workspace") | null;
             /** Max Output Tokens */
             max_output_tokens?: number | null;
             /**
@@ -12603,6 +13537,12 @@ export interface components {
              */
             provider: string;
             /**
+             * Provider Filtered
+             * @description Whether the organization's or the workspace's provider or model maker filters exclude this offering. A filtered offering is listed so the page can say why it is not used, and never serves.
+             * @default false
+             */
+            provider_filtered: boolean;
+            /**
              * Provider Type
              * @description The any-llm implementation behind the instance.
              */
@@ -12623,7 +13563,6 @@ export interface components {
              */
             short_selector?: string | null;
             speed_7d?: components["schemas"]["OfferingSpeedInfo"] | null;
-            usage_30d?: components["schemas"]["OfferingUsage"] | null;
             /**
              * Zero Data Retention
              * @description Whether whoever holds the serving key declared that the provider keeps no prompt or completion data: the operator for a `hosted` offering, the organization for one on its own keys, where every usable key of the provider must declare it. A declaration, not something the gateway can verify.
@@ -12709,7 +13648,7 @@ export interface components {
         };
         /**
          * CatalogProviderSummary
-         * @description One provider instance offering at least one model the caller may see.
+         * @description One provider instance and its count of models visible to the caller.
          */
         CatalogProviderSummary: {
             /**
@@ -12778,6 +13717,12 @@ export interface components {
             defaults_as_of: string | null;
             /** @description Present when include_facets is requested. */
             facets?: components["schemas"]["CatalogFacets"] | null;
+            /**
+             * Hidden By Provider Filters
+             * @description How many models the organization's and workspace's provider and model maker filters hide, before the request's own filters. Zero where neither sets any.
+             * @default 0
+             */
+            hidden_by_provider_filters: number;
             /**
              * Metadata Available
              * @description False when models.dev could not be read; descriptions are then absent.
@@ -13151,6 +14096,39 @@ export interface components {
          */
         CodeExecutor: "auto" | "otari" | "provider";
         /**
+         * ComparisonFilter
+         * @description OpenAI's comparison filter: one attribute ``key`` compared with ``value`` by ``type``.
+         */
+        ComparisonFilter: {
+            /**
+             * Key
+             * @description The file attribute to compare.
+             */
+            key: string;
+            /**
+             * Type
+             * @description Only eq and in are supported; the others are refused with 400.
+             * @default eq
+             * @enum {string}
+             */
+            type: "eq" | "ne" | "gt" | "gte" | "lt" | "lte" | "in" | "nin";
+            /** Value */
+            value: string | boolean | number | (string | number)[];
+        };
+        /**
+         * CompoundFilter
+         * @description OpenAI's compound filter: ``filters`` joined by ``and`` or ``or``, each a comparison or another compound.
+         */
+        CompoundFilter: {
+            /** Filters */
+            filters: (components["schemas"]["ComparisonFilter"] | components["schemas"]["CompoundFilter"])[];
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "and" | "or";
+        };
+        /**
          * ConfigField
          * @description One effective config value surfaced to the dashboard's config viewer.
          */
@@ -13222,6 +14200,20 @@ export interface components {
              * @default false
              */
             shadowed: boolean;
+        };
+        /**
+         * ConnectionProbe
+         * @description What the last connection test found. ``error`` is an any-vector error tag, never the database's text.
+         */
+        ConnectionProbe: {
+            /** Capabilities */
+            capabilities: string[] | null;
+            /** Error */
+            error: string | null;
+            /** Ok */
+            ok: boolean | null;
+            /** Tested At */
+            tested_at: string | null;
         };
         /** ContentReadListPublic */
         ContentReadListPublic: {
@@ -13498,7 +14490,7 @@ export interface components {
             exclude_from_budget: boolean;
             /**
              * Expires At
-             * @description Optional expiration timestamp
+             * @description Optional expiration timestamp. Where the deployment sets max_api_key_lifetime_days, an expiry is required and can be no later than the key's creation plus that many days; a later one, or none, is refused with 400.
              */
             expires_at?: string | null;
             /**
@@ -13634,7 +14626,7 @@ export interface components {
             end_user_budget_ids?: string[] | null;
             /**
              * Expires At
-             * @description Optional expiration timestamp
+             * @description Optional expiration timestamp. Where the deployment sets max_api_key_lifetime_days, an expiry is required and can be no later than the key's creation plus that many days; a later one, or none, is refused with 400.
              */
             expires_at?: string | null;
             /**
@@ -14090,6 +15082,11 @@ export interface components {
              * @description Whether this deployment accepts deliberate feedback submissions.
              */
             feedback_enabled: boolean;
+            /**
+             * Ip Consent Providers
+             * @description Provider types that serve a person only once they agreed that the deployment stores their IP address. Not empty, the signup screens and the account page offer that agreement as an optional checkbox naming these providers; empty, they offer none.
+             */
+            ip_consent_providers: string[];
             /** @description How far an email this deployment sends gets. Signing up without an invitation, a verification resend and a password reset are accepted wherever this is not 'none', and anything whose outcome depends on somebody receiving the message needs 'delivers'. Every message this deployment sends carries a link back to itself and needs its own public URL to build one, so one value answers for every feature rather than one per feature. */
             mail: components["schemas"]["MailReadiness"];
             /**
@@ -14759,6 +15756,20 @@ export interface components {
          */
         ExecutionState: "not_started" | "outcome_unknown" | "completed";
         /**
+         * ExpiresAfter
+         * @description When an unused store expires: ``days`` after it was last active.
+         */
+        ExpiresAfter: {
+            /**
+             * Anchor
+             * @default last_active_at
+             * @constant
+             */
+            anchor: "last_active_at";
+            /** Days */
+            days: number;
+        };
+        /**
          * ExplainRequest
          * @description Ask what a policy would do, without dispatching anything.
          *
@@ -15178,7 +16189,7 @@ export interface components {
             content_type: string;
             /**
              * Fetch Tool
-             * @description The configured fetch tool that served the request
+             * @description The configured fetch tool that served the request, or web_fetch when the workspace's organization fetch key served it
              */
             fetch_tool: string;
             /**
@@ -15225,6 +16236,109 @@ export interface components {
              * @description The URL fetched, as asked, in canonical form.
              */
             url: string;
+        };
+        /** FileCounts */
+        FileCounts: {
+            /**
+             * Cancelled
+             * @default 0
+             */
+            cancelled: number;
+            /**
+             * Completed
+             * @default 0
+             */
+            completed: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * In Progress
+             * @default 0
+             */
+            in_progress: number;
+            /**
+             * Total
+             * @default 0
+             */
+            total: number;
+        };
+        /**
+         * ForgottenVectorStoreList
+         * @description One page of records, in the shape the vector store lists use: ids are the records' own.
+         */
+        ForgottenVectorStoreList: {
+            /** Data */
+            data: components["schemas"]["ForgottenVectorStorePublic"][];
+            /** First Id */
+            first_id: string | null;
+            /** Has More */
+            has_more: boolean;
+            /** Last Id */
+            last_id: string | null;
+        };
+        /**
+         * ForgottenVectorStorePublic
+         * @description What Otari left in a vector database and no longer tries to delete: where the chunks may still be, and who
+         *     forgot them when.
+         *
+         *     A workspace manager forgetting a store leaves a record with ``reason`` null and ``forgotten_by`` the manager.
+         *     A removal Otari gave up on leaves one with ``forgotten_by`` ``otari`` and ``reason`` saying why:
+         *     ``connection_removed`` (the workspace's connection was gone with nothing kept of it), ``database_changed`` (the
+         *     deployment's database is no longer the store's) or ``unreachable`` (the database could not be reached for a
+         *     day). With ``file_id`` set, the record is of that file's chunks in the
+         *     listed collections, those whose ``ingestion_id`` is one of ``generations``; without, of the collections whole.
+         *
+         *     ``api_base`` is the connection's, without any query, fragment or user info it carried. For a store on a former
+         *     deployment database there is no connection: ``connection_id`` and ``api_base`` are null, and ``provider``
+         *     is the only address it gives. ``visibility`` and ``created_by`` are the store's when it was forgotten;
+         *     ``created_by`` is shown to workspace owners and admins only, and null for anyone else. The name of a private
+         *     store is never recorded, so ``vector_store_name`` is null for one as it is for a store never named.
+         */
+        ForgottenVectorStorePublic: {
+            /** Api Base */
+            api_base: string | null;
+            /** Collection Names */
+            collection_names: string[];
+            /** Connection Id */
+            connection_id: string | null;
+            /** Created By */
+            created_by: string | null;
+            /** File Id */
+            file_id?: string | null;
+            /**
+             * Forgotten At
+             * Format: date-time
+             */
+            forgotten_at: string;
+            /** Forgotten By */
+            forgotten_by: string;
+            /** Generations */
+            generations?: string[] | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Provider */
+            provider: string;
+            reason?: components["schemas"]["RemovalGivenUp"] | null;
+            /** Vector Store Id */
+            vector_store_id: string;
+            /** Vector Store Name */
+            vector_store_name: string | null;
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "private" | "workspace";
+            /**
+             * Workspace Id
+             * Format: uuid
+             */
+            workspace_id: string;
         };
         /**
          * GateDefinitionRequest
@@ -16809,48 +17923,129 @@ export interface components {
             total: number;
         };
         /**
-         * InvitationNextStep
-         * @description What an invitee does to get in, as Otari decides it.
+         * InvitationFactsPublic
+         * @description What the holder of an invitation link is told before they decide.
          *
-         *     The members are exclusive and cover every pending invitation.
-         *     ``set_password`` means accepting may choose this address's first password.
-         *     ``sign_in`` means the address's credentials open a session.
-         *     ``verify_email`` means a password chosen at signup is waiting on a verification link this deployment can deliver.
-         *     ``use_another_way_in`` means none of those hold, and ``ways_in`` says what this deployment offers instead.
+         *     Deliberately narrow: it answers a visitor whose only credential is the token, so it says
+         *     nothing about whether the invited address holds an account anywhere.
+         */
+        InvitationFactsPublic: {
+            /**
+             * Invited Email
+             * @description The address this invitation was sent to.
+             */
+            invited_email: string;
+            /**
+             * Inviter Email
+             * @description The address of whoever invited them, where that account is active and has proven it.
+             */
+            inviter_email: string | null;
+            /**
+             * Inviter Name
+             * @description The name of whoever invited them, where their account has one.
+             */
+            inviter_name: string | null;
+            /**
+             * Organization Name
+             * @description The organization they are invited to join.
+             */
+            organization_name: string;
+            /**
+             * Proven Domains
+             * @description The email domains this organization has proven.
+             */
+            proven_domains: string[];
+            /**
+             * Role
+             * @description The role they hold in the organization once they join.
+             * @enum {string}
+             */
+            role: "owner" | "admin" | "member" | "viewer";
+            /**
+             * Workspace Names
+             * @description The workspaces they join, A to Z.
+             */
+            workspace_names: string[];
+        };
+        /**
+         * InvitationResendPublic
+         * @description Whether the caller may resend an invitation, and what stops them where they may not.
+         */
+        InvitationResendPublic: {
+            /**
+             * Available At
+             * @description When a resend becomes available. Carried only alongside a refusal of 'too_soon'.
+             */
+            available_at: string | null;
+            /** @description Why a resend is unavailable to this caller, or null where it is offered. */
+            refusal: components["schemas"]["ResendRefusal"] | null;
+        };
+        /**
+         * InvitationSenderPublic
+         * @description The account that last sent an invitation. It is named even after leaving the organization.
+         */
+        InvitationSenderPublic: {
+            /**
+             * Email
+             * @description The sender's address.
+             */
+            email: string | null;
+            /**
+             * Full Name
+             * @description The sender's name, where they gave one.
+             */
+            full_name: string | null;
+            /**
+             * User Id
+             * Format: uuid
+             * @description The sender's account.
+             */
+            user_id: string;
+        };
+        /**
+         * InvitationState
+         * @description The state an invitation is shown in, to the organization's own admin.
          *
-         *     NOTE: ``ways_in`` is filled only for ``use_another_way_in`` and ``verify_email``.
-         *     The other two leave it empty.
+         *     NOTE: This is not whether the invitation can be accepted.
+         *     A declined invitation is still shown as pending.
          * @enum {string}
          */
-        InvitationNextStep: "set_password" | "sign_in" | "use_another_way_in" | "verify_email";
+        InvitationState: "expired" | "pending";
         /**
-         * InvitationPreviewPublic
-         * @description What an unauthenticated visitor sees before committing to accept.
+         * InvitationTokenRequest
+         * @description The body of every request that names an invitation by its link.
          *
-         *     Deliberately narrow: the address it was sent to, the organization's name,
-         *     the role on offer, and what to do next.
-         *     The token is the caller's only credential here, not a session, so this
-         *     carries nothing that identifies who sent it or any other member.
+         *     One shape for reading, accepting and declining, because the token is the
+         *     whole of what each of them takes.
+         *
+         *     A ``POST`` with the token in the body rather than a ``GET`` with it in the
+         *     URL: the token is a bearer-style credential, and a URL is one a proxy or an
+         *     access log routinely retains, which a request body is not.
          */
-        InvitationPreviewPublic: {
-            /** Email */
-            email: string;
+        InvitationTokenRequest: {
             /**
-             * Expires At
-             * Format: date-time
+             * Token
+             * @description The token from the invitation link.
              */
-            expires_at: string;
-            /** @description What the invited address does to get in. Accept refuses a password unless this is 'set_password'. */
-            next_step: components["schemas"]["InvitationNextStep"];
-            /** Organization Name */
-            organization_name: string;
-            /** Role */
-            role: string;
+            token: string;
+        };
+        /**
+         * InvitationWorkspacePublic
+         * @description One workspace an invitation offers membership in, and the role it grants there.
+         */
+        InvitationWorkspacePublic: {
             /**
-             * Ways In
-             * @description What this deployment offers instead, where next_step names them: 'provider' (sign in with Google or GitHub) and 'password_reset' (choose a password with "Forgot your password?"). Empty for the other steps, and empty where the deployment offers neither, in which case whoever administers it has to help.
+             * Role
+             * @description The role the invitee holds in this workspace once they join.
+             * @enum {string}
              */
-            ways_in: ("provider" | "password_reset")[];
+            role: "owner" | "admin" | "member" | "viewer";
+            /**
+             * Workspace Id
+             * Format: uuid
+             * @description The workspace the invitee joins.
+             */
+            workspace_id: string;
         };
         /**
          * InviteOrganizationMemberRequest
@@ -16872,56 +18067,22 @@ export interface components {
             workspace_assignments?: components["schemas"]["WorkspaceAssignmentRequest"][] | null;
         };
         /**
-         * InviteOrganizationMemberResultPublic
-         * @description What issuing an invitation produces, and whether the email actually went out.
+         * IssuedInvitationPublic
+         * @description An invitation as it was just issued or sent again.
          */
-        InviteOrganizationMemberResultPublic: {
+        IssuedInvitationPublic: {
             /**
              * Accept Link
-             * @description The link to share with the invitee yourself, set only when mail_sent is false. A delivered link goes to the invitee's mailbox alone, so the inviter cannot open it as them. Where open_signup is on it is never set for an inviter who is not a deployment operator: the invitee accepts from their pending invitations once signed in, and one who has no way to sign in yet can get a password link from a deployment operator.
+             * @description The link to hand the invitee, carried only where this deployment cannot send it to them. Null otherwise, and never an answer to whether a message arrived.
              */
-            accept_link?: string | null;
+            accept_link: string | null;
             /**
-             * Created At
-             * Format: date-time
+             * Email
+             * @description The address the invitation is for.
              */
-            created_at: string;
-            /** Email */
             email: string;
-            /**
-             * Expires At
-             * Format: date-time
-             */
-            expires_at: string;
-            /**
-             * Invitation Id
-             * Format: uuid
-             */
-            invitation_id: string;
-            /**
-             * Mail Limited
-             * @description Whether the email was held back because the organization or the address reached its invitation mail limit for the day. Share the link yourself, or reissue the invitation later to email a new one.
-             * @default false
-             */
-            mail_limited: boolean;
-            /**
-             * Mail Sent
-             * @description Whether the invitation email was actually dispatched. False when mail is not configured, the send itself failed, or mail_limited.
-             */
-            mail_sent: boolean;
-            /**
-             * Organization Member Id
-             * Format: uuid
-             */
-            organization_member_id: string;
-            /** Role */
-            role: string;
-            /**
-             * Status
-             * @default invited
-             * @constant
-             */
-            status: "invited";
+            /** @description The invitation itself, as the list carries it. */
+            invitation: components["schemas"]["OrganizationInvitationPublic"];
         };
         JsonValue: unknown;
         /**
@@ -17098,6 +18259,17 @@ export interface components {
             used_usd: number | null;
         };
         /**
+         * KeyLimitUpdate
+         * @description The spending limit a key sets on itself.
+         */
+        KeyLimitUpdate: {
+            /**
+             * Limit Usd
+             * @description The key's lifetime spending limit in USD. Null asks to remove it, which is refused: only lowering a limit, or setting one where there is none, needs no approval in the browser
+             */
+            limit_usd: number | null;
+        };
+        /**
          * KeyModelPublic
          * @description One name a key sent in the window, and whether a failure on it has a backup.
          */
@@ -17223,7 +18395,7 @@ export interface components {
          *     only a service key may hold them.
          * @enum {string}
          */
-        KeyScope: "inference:run" | "files:read" | "files:write" | "batches:read" | "batches:write" | "web:search" | "web:fetch" | "code:execute" | "mcp:read" | "mcp:execute" | "telemetry:write" | "agents:write" | "usage:read" | "usage:write" | "metrics:read" | "end-users:read" | "end-users:write" | "end-users:delete";
+        KeyScope: "inference:run" | "files:read" | "files:write" | "batches:read" | "batches:write" | "vector-stores:read" | "vector-stores:write" | "web:search" | "web:fetch" | "code:execute" | "mcp:read" | "mcp:execute" | "telemetry:write" | "agents:write" | "usage:read" | "usage:write" | "metrics:read" | "end-users:read" | "end-users:write" | "end-users:delete";
         /**
          * KnownProviderSchema
          * @description A selected provider's autofill hints for the add-provider form.
@@ -17276,6 +18448,16 @@ export interface components {
              * @description Human-friendly display name.
              */
             name: string;
+        };
+        /** LastError */
+        LastError: {
+            /**
+             * Code
+             * @enum {string}
+             */
+            code: "server_error" | "unsupported_file" | "invalid_file";
+            /** Message */
+            message: string;
         };
         /**
          * ListedSearchToolSchema
@@ -17436,12 +18618,12 @@ export interface components {
         ManagedTool: {
             /**
              * Accepted Types
-             * @description Every `tools[].type` this deployment currently routes to the tool. Always includes the canonical `otari_*` type; for web search it also includes the provider-named keywords when interception is enabled and the deployment has a search of its own, and for code execution the provider-named keywords unless the deployment's executor is `provider`.
+             * @description Every `tools[].type` this deployment currently routes to the tool. Always includes the canonical `otari_*` type; for web search it also includes the provider-named keywords when interception is enabled and the deployment has a search of its own, for code execution the provider-named keywords unless the deployment's executor is `provider`, and for file search OpenAI's `file_search` when the Files API is on, claimed only when it names vector stores the API key reaches.
              */
             accepted_types: string[];
             /**
              * Available
-             * @description Whether a request from this caller may declare the tool: the deployment has enabled and configured it and, for an API key, the key's workspace allows it and its organization can pay for what the tool runs on the deployment's account. A master key or a dashboard session gets the deployment's answer alone. A request declaring an unavailable tool is refused.
+             * @description Whether a request from this caller may declare the tool: the deployment has enabled and configured it and, for an API key, the key's workspace allows it and its organization can pay for what the tool runs on the deployment's account. A master key or a dashboard session gets the deployment's answer alone. A request declaring an unavailable tool is refused. File search further needs an API key holding the `vector-stores:read`, `files:read` and `inference:run` scopes, on the Responses API, which this field does not check: `otari_file_search` from a key without them is refused, and OpenAI's `file_search` from a key without `vector-stores:read` goes to the provider untouched, as it names none of this workspace's stores for that key.
              */
             available: boolean;
             /**
@@ -17484,6 +18666,54 @@ export interface components {
              * @description Why the tool is unavailable, `null` when it is available. `not_configured`: nothing is set up to run it (for web search, neither the deployment nor the API key's organization has a search provider). `workspace_disabled`: the API key's workspace does not allow it, which a workspace admin changes under Tools in the dashboard. `insufficient_funds`: the tool, or for web search the pages it reads, would run on the deployment's account and the API key's organization has no funds to pay for it, which adding funds changes.
              */
             reason?: ("not_configured" | "workspace_disabled" | "insufficient_funds") | null;
+        };
+        /**
+         * ManagedVectorStore
+         * @description What a workspace manager is shown of a store, whatever its visibility: that it exists, never its files.
+         *
+         *     ``name`` is null for a private store: its creator chose the name, and a
+         *     manager needs the id, size and creator to decide on a delete, not what the
+         *     store is about. ``created_by`` is the user whose key created it, null for a store made
+         *     before that was recorded or whose creator's account was deleted.
+         */
+        ManagedVectorStore: {
+            /** Created At */
+            created_at: number;
+            /** Created By */
+            created_by: string | null;
+            /** File Count */
+            file_count: number;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string | null;
+            /** Usage Bytes */
+            usage_bytes: number;
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "private" | "workspace";
+        };
+        /**
+         * ManagedVectorStoreList
+         * @description One page of a workspace's stores as its managers see them, in the vector store lists' shape.
+         */
+        ManagedVectorStoreList: {
+            /** Data */
+            data: components["schemas"]["ManagedVectorStore"][];
+            /** First Id */
+            first_id: string | null;
+            /** Has More */
+            has_more: boolean;
+            /** Last Id */
+            last_id: string | null;
+            /**
+             * Object
+             * @default list
+             * @constant
+             */
+            object: "list";
         };
         /**
          * McpCatalogServerPublic
@@ -18812,6 +20042,11 @@ export interface components {
             deployment_managed: boolean;
             /** Description */
             description?: string | null;
+            /**
+             * Endpoints
+             * @description The routes, below the API base, that models.dev says the offering tried first takes. Listed under a catalog id only.
+             */
+            endpoints?: ("/chat/completions" | "/responses" | "/messages" | "/images/generations" | "/images/edits" | "/embeddings" | "/audio/speech" | "/audio/transcriptions" | "/systemone" | "/rerank" | "/decisions" | "/moderations" | "/videos")[] | null;
             /** Id */
             id: string;
             /** Knowledge Cutoff */
@@ -18825,6 +20060,11 @@ export interface components {
              * @default model
              */
             object: string;
+            /**
+             * Own Key
+             * @description Whether a request for this model is tried first on the organization's own provider key. It can still fall back to an offering that needs funds here, as when the key is failing. Sent only where it is true, to a caller acting in one workspace.
+             */
+            own_key?: boolean | null;
             /** Owned By */
             owned_by: string;
             pricing?: components["schemas"]["ModelPricingInfo"] | null;
@@ -19021,6 +20261,12 @@ export interface components {
              */
             code: string;
             /**
+             * Ip Consent
+             * @description Whether the person agreed that the deployment stores the IP address and country of this request, which the providers in ip_consent_providers need to serve this person. Optional: false stores neither.
+             * @default false
+             */
+            ip_consent: boolean;
+            /**
              * State
              * @description The 'state' from the provider's redirect, as issued by /authorize.
              */
@@ -19194,6 +20440,20 @@ export interface components {
             issuer: string;
         };
         /**
+         * OfferingRatesRecord
+         * @description An offering's list rates in USD per million tokens when the request was routed.
+         */
+        OfferingRatesRecord: {
+            /** Cache Read Per Million */
+            cache_read_per_million?: number | null;
+            /** Cache Write Per Million */
+            cache_write_per_million?: number | null;
+            /** Input Per Million */
+            input_per_million: number;
+            /** Output Per Million */
+            output_per_million: number;
+        };
+        /**
          * OfferingSpeedInfo
          * @description How fast one offering answered the viewer's organization over the last 7 days.
          *
@@ -19233,34 +20493,6 @@ export interface components {
              * @description Streamed requests the time to first token is read from.
              */
             ttft_samples: number;
-        };
-        /**
-         * OfferingUsage
-         * @description What the viewer's organization actually paid for one offering, last 30 days.
-         *
-         *     The listed rate is what a token costs; this is what the tokens cost, which is
-         *     lower wherever prompt caching hit. Absent for a visitor and for an offering
-         *     the organization never called.
-         */
-        OfferingUsage: {
-            /**
-             * Cache Hit Rate
-             * @description Cache-read tokens over prompt tokens. Null when no prompt tokens.
-             */
-            cache_hit_rate: number | null;
-            /** Cache Read Tokens */
-            cache_read_tokens: number;
-            /**
-             * Effective Price Per Million
-             * @description Spend over every token served, per million. Null when no tokens were served.
-             */
-            effective_price_per_million: number | null;
-            /** Requests */
-            requests: number;
-            /** Spend Usd */
-            spend_usd: number;
-            /** Total Tokens */
-            total_tokens: number;
         };
         /**
          * OpenAIFileDeleted
@@ -20416,6 +21648,68 @@ export interface components {
             data: components["schemas"]["OrganizationGuardrailPublic"][];
         };
         /**
+         * OrganizationInvitationPublic
+         * @description One unanswered invitation, as the organization that sent it sees it.
+         */
+        OrganizationInvitationPublic: {
+            /**
+             * Created At
+             * Format: date-time
+             * @description When the invitation was first issued.
+             */
+            created_at: string;
+            /**
+             * Email
+             * @description The address the invitation was sent to.
+             */
+            email: string;
+            /**
+             * Expires At
+             * Format: date-time
+             * @description When the invitation stops being acceptable.
+             */
+            expires_at: string;
+            /**
+             * Id
+             * Format: uuid
+             * @description The invitation, for canceling or resending it.
+             */
+            id: string;
+            /** @description Who last sent the invitation, or null once their account no longer exists. */
+            invited_by: components["schemas"]["InvitationSenderPublic"] | null;
+            /** @description Whether this caller may resend this invitation. */
+            resend: components["schemas"]["InvitationResendPublic"];
+            /**
+             * Role
+             * @description The role the invitee holds in the organization once they join.
+             * @enum {string}
+             */
+            role: "owner" | "admin" | "member" | "viewer";
+            /** @description Whether the invitation is still within its deadline. */
+            state: components["schemas"]["InvitationState"];
+            /**
+             * Workspaces
+             * @description The workspaces the invitation offers. A caller reading as a manager of one workspace sees that workspace's placement alone.
+             */
+            workspaces: components["schemas"]["InvitationWorkspacePublic"][];
+        };
+        /**
+         * OrganizationInvitationsPublic
+         * @description A page of an organization's unanswered invitations.
+         */
+        OrganizationInvitationsPublic: {
+            /**
+             * Count
+             * @description How many unanswered invitations the organization has in all.
+             */
+            count: number;
+            /**
+             * Data
+             * @description The invitations on this page.
+             */
+            data: components["schemas"]["OrganizationInvitationPublic"][];
+        };
+        /**
          * OrganizationMcpServerLimit
          * @description The organization's limit on one workspace's callers of one of its servers.
          */
@@ -20483,6 +21777,8 @@ export interface components {
              * @default false
              */
             deployment_operator: boolean;
+            /** Max Api Key Lifetime Days */
+            max_api_key_lifetime_days?: number | null;
             organization: components["schemas"]["OrganizationPublic"];
             /**
              * Organization Member Id
@@ -20498,8 +21794,16 @@ export interface components {
             role: string;
             /** Status */
             status: string;
-            /** Workspace Memberships */
+            /**
+             * Workspace Memberships
+             * @description The workspaces the caller was added to, with the role they were given. `workspaces` also has the ones an organization owner or admin is a member of by that role.
+             */
             workspace_memberships?: components["schemas"]["CallerWorkspaceMembershipPublic"][];
+            /**
+             * Workspaces
+             * @description The workspaces the caller is a member of: every workspace of the organization for its owners and admins, otherwise the ones they were added to. Those they were added to come first, oldest first, then the rest by name. At most 1000.
+             */
+            workspaces?: components["schemas"]["CallerWorkspacePublic"][];
         };
         /**
          * OrganizationModelPricingCreate
@@ -20698,6 +22002,59 @@ export interface components {
             count: number;
             /** Data */
             data: components["schemas"]["OrganizationModelPricingPublic"][];
+        };
+        /** OrganizationProviderFiltersPublic */
+        OrganizationProviderFiltersPublic: {
+            /**
+             * Allowed Providers
+             * @description Null allows every provider.
+             */
+            allowed_providers?: string[] | null;
+            /**
+             * Allowed Vendors
+             * @description Null allows every model maker.
+             */
+            allowed_vendors?: string[] | null;
+            /** Blocked Providers */
+            blocked_providers?: string[];
+            /** Blocked Vendors */
+            blocked_vendors?: string[];
+            /**
+             * Version
+             * @description Identifies the organization and the saved list values.
+             */
+            version?: string | null;
+        };
+        /**
+         * OrganizationProviderFiltersRequest
+         * @description What one organization allows and blocks for every workspace in it.
+         */
+        OrganizationProviderFiltersRequest: {
+            /**
+             * Allowed Providers
+             * @description Only these providers serve requests here, whichever source pays: a hosted provider by its name, with a region folded to its provider, and an organization key by its provider type. A provider added later stays off until it is listed. Null or empty allows every provider; omitting the field keeps the stored list.
+             */
+            allowed_providers?: string[] | null;
+            /**
+             * Allowed Vendors
+             * @description Only models these makers built are served here, on any provider: the catalog's `vendor`. Null or empty allows every maker; omitting the field keeps the stored list.
+             */
+            allowed_vendors?: string[] | null;
+            /**
+             * Blocked Providers
+             * @description These providers never serve requests here, including through the organization's own keys. Null or empty blocks none; omitting the field keeps the stored list. A name may not be on both lists.
+             */
+            blocked_providers?: string[] | null;
+            /**
+             * Blocked Vendors
+             * @description Models these makers built are never served here, on any provider. Null or empty blocks none; omitting the field keeps the stored list.
+             */
+            blocked_vendors?: string[] | null;
+            /**
+             * Expected Version
+             * @description Version of the owner and lists being edited. A stale version returns 409.
+             */
+            expected_version?: string | null;
         };
         /** OrganizationPublic */
         OrganizationPublic: {
@@ -21114,64 +22471,6 @@ export interface components {
             master_key_sign_in_retired: boolean;
         };
         /**
-         * PendingOrganizationInvitationPublic
-         * @description One invitation waiting on the caller, as their own inbox lists it.
-         *
-         *     The authenticated counterpart to ``InvitationPreviewPublic``, and wider
-         *     than it on purpose: that one answers a visitor whose only credential is
-         *     the token, so it carries nothing it does not strictly need, while this one
-         *     answers the addressee's own session and can name the ids its accept and
-         *     decline calls take.
-         *
-         *     ``organization_member_id`` is what those two calls address, not
-         *     ``invitation_id``: the membership is the row that outlives a revoke and a
-         *     re-invite (each round mints a fresh ``Invitation`` against the same
-         *     membership), so a client holding a list from a moment ago names something
-         *     still resolvable rather than a token-shaped id that has since been
-         *     superseded. ``invitation_id`` rides along for the roster's sake, since
-         *     ``ActiveOrganizationMemberPublic`` carries the same field.
-         */
-        PendingOrganizationInvitationPublic: {
-            /**
-             * Created At
-             * Format: date-time
-             */
-            created_at: string;
-            /** Email */
-            email: string;
-            /**
-             * Expires At
-             * Format: date-time
-             */
-            expires_at: string;
-            /**
-             * Invitation Id
-             * Format: uuid
-             */
-            invitation_id: string;
-            /**
-             * Organization Id
-             * Format: uuid
-             */
-            organization_id: string;
-            /**
-             * Organization Member Id
-             * Format: uuid
-             */
-            organization_member_id: string;
-            /** Organization Name */
-            organization_name: string;
-            /** Role */
-            role: string;
-        };
-        /** PendingOrganizationInvitationsPublic */
-        PendingOrganizationInvitationsPublic: {
-            /** Count */
-            count: number;
-            /** Data */
-            data: components["schemas"]["PendingOrganizationInvitationPublic"][];
-        };
-        /**
          * PinnedTrafficPublic
          * @description The requests one API key sent naming a provider or a policy rather than the catalog ID, by provider reached.
          */
@@ -21193,6 +22492,24 @@ export interface components {
             provider: string;
             /** Requests */
             requests: number;
+        };
+        /**
+         * PlanAttemptRecord
+         * @description One attempt of the plan, in the order the plan walked them.
+         */
+        PlanAttemptRecord: {
+            /** @description Null where no price is on file. */
+            rates?: components["schemas"]["OfferingRatesRecord"] | null;
+            /**
+             * Reason
+             * @description Why it sits where it does: `first_choice`, `pinned`, `behind_pin`, `behind_own_key`, `cooling`, `refused`, `unpriced`, `own_key`, `region` or `ranked`. An open set; null on a policy plan.
+             */
+            reason?: string | null;
+            /**
+             * Selector
+             * @description The offering, as `instance:model`.
+             */
+            selector: string;
         };
         /**
          * PlatformBreakGlassCreate
@@ -22033,6 +23350,92 @@ export interface components {
             /** Data */
             data: components["schemas"]["ProviderEndpointPublic"][];
         };
+        /** ProviderFilterLists */
+        ProviderFilterLists: {
+            /**
+             * Allowed Providers
+             * @description Null allows every provider.
+             */
+            allowed_providers?: string[] | null;
+            /**
+             * Allowed Vendors
+             * @description Null allows every model maker.
+             */
+            allowed_vendors?: string[] | null;
+            /** Blocked Providers */
+            blocked_providers?: string[];
+            /** Blocked Vendors */
+            blocked_vendors?: string[];
+        };
+        /** ProviderFilterOption */
+        ProviderFilterOption: {
+            /** Display Name */
+            display_name: string;
+            /**
+             * Model Count
+             * @description Catalog models it offers this organization, before any filter.
+             */
+            model_count: number;
+            /**
+             * Name
+             * @description What a filter list stores: a hosted provider's name, or a key's slug. A key's provider type also matches it, so a list may hold one key or every key of a type.
+             */
+            name: string;
+            /**
+             * Provider Type
+             * @description Provider type that also matches an organization key by slug.
+             */
+            provider_type?: string | null;
+            /**
+             * Sources
+             * @description Who pays for it here, sorted.
+             */
+            sources: components["schemas"]["ProviderFilterSource"][];
+        };
+        /**
+         * ProviderFilterPreview
+         * @description What the organization could call with the filters sent, and every provider and maker they can name.
+         */
+        ProviderFilterPreview: {
+            /**
+             * Kept Models
+             * @description Of those, the ones at least one offering the filters admit serves.
+             */
+            kept_models: number;
+            /** Providers */
+            providers: components["schemas"]["ProviderFilterOption"][];
+            /**
+             * Total Models
+             * @description Catalog models the organization reaches before any provider filter.
+             */
+            total_models: number;
+            /** Vendors */
+            vendors: components["schemas"]["VendorFilterOption"][];
+        };
+        /**
+         * ProviderFilterPreviewRequest
+         * @description Filters to try on an organization's catalog without saving them.
+         */
+        ProviderFilterPreviewRequest: {
+            /** Allowed Providers */
+            allowed_providers?: string[] | null;
+            /** Allowed Vendors */
+            allowed_vendors?: string[] | null;
+            /** Blocked Providers */
+            blocked_providers?: string[] | null;
+            /** Blocked Vendors */
+            blocked_vendors?: string[] | null;
+            /**
+             * Workspace Id
+             * @description Try the lists on this workspace, counting from what the organization's saved filters leave it. Omitted, they are tried on the organization.
+             */
+            workspace_id?: string | null;
+        };
+        /**
+         * ProviderFilterSource
+         * @enum {string}
+         */
+        ProviderFilterSource: "hosted" | "own_key" | "configured";
         /**
          * ProviderHealthResponse
          * @description Provider connectivity across the whole gateway, for the health monitor.
@@ -22193,6 +23596,23 @@ export interface components {
         ProvidersResponse: {
             /** Providers */
             providers: components["schemas"]["ProviderInfoSchema"][];
+        };
+        /**
+         * RankingOptions
+         * @description OpenAI's ranking options. Otari has no re-ranker, so every ``ranker`` means the database's own order.
+         */
+        RankingOptions: {
+            /**
+             * Ranker
+             * @default auto
+             * @enum {string}
+             */
+            ranker: "auto" | "none" | "default-2024-11-15";
+            /**
+             * Score Threshold
+             * @default 0
+             */
+            score_threshold: number;
         };
         /**
          * RateLimitRuleCreate
@@ -22470,6 +23890,115 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * Receipt
+         * @description What one branch of one repository cost in the window.
+         */
+        Receipt: {
+            /** Branch */
+            branch: string;
+            /** @description The caller's own budget for the branch, when `with_budget` asked and it is theirs. */
+            budget?: components["schemas"]["TaskBudget"] | null;
+            /** Cost */
+            cost: number;
+            /** First Activity */
+            first_activity: string;
+            /** Last Activity */
+            last_activity: string;
+            /** Repo */
+            repo: string;
+            /** Requests */
+            requests: number;
+            /**
+             * Sessions
+             * @description How many agent sessions spent on this branch.
+             */
+            sessions: number;
+            /**
+             * Tokens
+             * @description Billed tokens: input including both cache buckets, plus output.
+             */
+            tokens: number;
+        };
+        /**
+         * ReceiptDetail
+         * @description One branch's cost in the window, by model and by session.
+         */
+        ReceiptDetail: {
+            /** Branch */
+            branch: string;
+            /**
+             * By Model
+             * @description Dearest first, at most 100. Past that, the models listed add up to less than `cost`.
+             */
+            by_model: components["schemas"]["ReceiptModel"][];
+            /** Cost */
+            cost: number;
+            /** Repo */
+            repo: string;
+            /** Requests */
+            requests: number;
+            /**
+             * Sessions
+             * @description Newest first, at most 200.
+             */
+            sessions: components["schemas"]["ReceiptSession"][];
+            /** Tokens */
+            tokens: number;
+        };
+        /**
+         * ReceiptList
+         * @description The window's branches, dearest first.
+         */
+        ReceiptList: {
+            /** End */
+            end: string;
+            /**
+             * Has More
+             * @description Whether the window holds branches past this page.
+             */
+            has_more: boolean;
+            /** Items */
+            items: components["schemas"]["Receipt"][];
+            /** Start */
+            start: string;
+        };
+        /** ReceiptModel */
+        ReceiptModel: {
+            /** Cost */
+            cost: number;
+            /** Model */
+            model: string;
+            /** Requests */
+            requests: number;
+            /** Tokens */
+            tokens: number;
+        };
+        /**
+         * ReceiptSession
+         * @description One agent session's share of a branch's cost.
+         */
+        ReceiptSession: {
+            /** Cost */
+            cost: number;
+            /** First Activity */
+            first_activity: string;
+            /** Last Activity */
+            last_activity: string;
+            /** Requests */
+            requests: number;
+            /** Tokens */
+            tokens: number;
+            /**
+             * Trace Id
+             * @description The session's trace id, as the traces API names it.
+             */
+            trace_id: string;
+            /** User Alias */
+            user_alias?: string | null;
+            /** User Id */
+            user_id: string | null;
+        };
+        /**
          * RecommendationRefusal
          * @description The body of a recommendation request the gateway refuses.
          */
@@ -22503,6 +24032,27 @@ export interface components {
             unreadable: number;
         };
         /**
+         * RefusedAddressPublic
+         * @description One address a bulk invite did not invite, and why.
+         */
+        RefusedAddressPublic: {
+            /**
+             * Code
+             * @description The refusal's stable code, where it has one, to map instead of the text.
+             */
+            code: string | null;
+            /**
+             * Detail
+             * @description Why this address was refused.
+             */
+            detail: string;
+            /**
+             * Email
+             * @description The address as it was submitted.
+             */
+            email: string;
+        };
+        /**
          * RegisterPasskeyRequest
          * @description A completed registration ceremony, with the label to file it under.
          */
@@ -22520,6 +24070,12 @@ export interface components {
              */
             name?: string | null;
         };
+        /**
+         * RemovalGivenUp
+         * @description Why a removal from a vector database was given up and listed with the forgotten stores.
+         * @enum {string}
+         */
+        RemovalGivenUp: "connection_removed" | "database_changed" | "unreachable";
         /** RequestPasswordResetRequest */
         RequestPasswordResetRequest: {
             /**
@@ -22543,14 +24099,17 @@ export interface components {
          *     A routed request writes a row per attempt and a vision-normalized one a row for
          *     the describe call, all sharing the ``Otari-Request-ID`` the caller was sent as
          *     their ``request_group_id``, so this is the request's whole bill rather than one
-         *     attempt's. ``cost_usd`` uses the inline ``usage.cost_usd`` format and is null
+         *     attempt's. A Responses request's file search embeddings write rows of their
+         *     own in the group too; their cost is added in, and their status is not read.
+         *     ``cost_usd`` uses the inline ``usage.cost_usd`` format and is null
          *     when no row was priced. ``tool_cost_usd`` is the part of it that is per-call
          *     tool charges, in the same format, for a completion (Chat Completions,
          *     Messages, Responses); it is null where ``cost_usd`` is, for any other kind
          *     of request, and where a priced row does not record it (written before the
          *     gateway did, or where looking up its tools' prices failed). ``status`` is
-         *     ``error`` if any row is an error, and ``incomplete`` for a stream the client
-         *     abandoned before the provider reported any usage.
+         *     ``error`` if any of the request's own rows is an error (a failed file search
+         *     embedding does not make a successful request read as one), and ``incomplete``
+         *     for a stream the client abandoned before the provider reported any usage.
          */
         RequestSettlement: {
             /** Completion Tokens */
@@ -22710,6 +24269,14 @@ export interface components {
              */
             total_tokens?: number | null;
         };
+        /**
+         * ResendRefusal
+         * @description Why a resend of an invitation is unavailable to the admin who asked for it.
+         *
+         *     NOTE: Every member is the organization's own data, so a list of invitations may carry one.
+         * @enum {string}
+         */
+        ResendRefusal: "limit_spent" | "organization_admins_only" | "owner_role" | "sso_enforced" | "too_soon";
         /** ResendVerificationRequest */
         ResendVerificationRequest: {
             /**
@@ -22728,6 +24295,12 @@ export interface components {
         };
         /** ResetPasswordRequest */
         ResetPasswordRequest: {
+            /**
+             * Ip Consent
+             * @description Whether the person agreed that the deployment stores the IP address and country of this request, which the providers in ip_consent_providers need to serve this person. Optional: false stores neither.
+             * @default false
+             */
+            ip_consent: boolean;
             /**
              * New Password
              * @description The password to sign in with from now on. At least 8 characters, at most 72 bytes.
@@ -22922,10 +24495,12 @@ export interface components {
          * RoutingPlanRecord
          * @description Why a request's plan looked the way it did, as its row recorded it.
          *
-         *     Written only when there is something to say, so a routed request whose plan
-         *     dropped nothing and whose router did not decline carries null instead.
+         *     Written only when there is something to say: candidates dropped, a router's decline, or a ranked
+         *     plan's first choice. A plain policy plan that dropped nothing carries null instead.
          */
         RoutingPlanRecord: {
+            /** Attempts */
+            attempts?: components["schemas"]["PlanAttemptRecord"][];
             /**
              * Declined
              * @description The router's own reason for not choosing, when it was asked and declined.
@@ -22936,6 +24511,24 @@ export interface components {
              * @description The candidates that never became attempts, each with the reason it was left out.
              */
             dropped?: components["schemas"]["DroppedCandidateRecord"][];
+            /**
+             * First Choice
+             * @description The offering the request would have gone to before health or a session pin reordered the plan, as `instance:model`: the catalog's own first offering, or a policy's first target.
+             */
+            first_choice?: string | null;
+            first_choice_rates?: components["schemas"]["OfferingRatesRecord"] | null;
+            /**
+             * Pinned
+             * @description The session's pin put the head ahead of the first choice.
+             * @default false
+             */
+            pinned: boolean;
+            /**
+             * Same Model
+             * @description Every offering serves the same model, so served tokens can be priced at the first choice's rates.
+             * @default false
+             */
+            same_model: boolean;
         };
         /**
          * RoutingTrafficResponse
@@ -23349,6 +24942,61 @@ export interface components {
             [key: string]: unknown;
         };
         /**
+         * SearchChargeLinePublic
+         * @description One web search or provider code execution charge line settled on a model request's usage row.
+         */
+        SearchChargeLinePublic: {
+            /**
+             * Cost
+             * @description USD the line charged.
+             */
+            cost: number;
+            /**
+             * Estimate
+             * @description True when the provider reports nothing the line could price exactly, as for a container session priced at its minimum charge.
+             */
+            estimate: boolean;
+            /** Label */
+            label: string;
+            /**
+             * Per
+             * @description Whether the provider bills each search, once per request, or, for code it ran, each container session. Null on a row settled before lines said.
+             */
+            per: ("search" | "request" | "session") | null;
+            /**
+             * Rate Priced
+             * @description True when one rate priced every unit, including an explicit zero rate.
+             */
+            rate_priced: boolean;
+            /**
+             * Units
+             * @description Searches, or container sessions, the line bills, which may differ from the nodes observed.
+             */
+            units: number;
+        };
+        /**
+         * SearchChargePublic
+         * @description What settlement charged for one search: its charge line's per-search rate, for display only.
+         */
+        SearchChargePublic: {
+            /**
+             * Amount
+             * @description USD charged for this one search, at the settled per-search rate.
+             */
+            amount: number;
+            /**
+             * Basis
+             * @description Always `settled_rate`: the line's per-search rate, never a share of a total.
+             * @constant
+             */
+            basis: "settled_rate";
+            /**
+             * Label
+             * @description The charge line's label, which names what ran the search.
+             */
+            label: string;
+        };
+        /**
          * SearchProviderOptionSchema
          * @description One native option a provider accepts, under the provider's own name.
          */
@@ -23564,7 +25212,7 @@ export interface components {
             results: components["schemas"]["SearchResultItem"][];
             /**
              * Search Tool
-             * @description The configured search tool that served the request
+             * @description The configured search tool that served the request, or web_search when the workspace's organization search key served it
              */
             search_tool: string;
         };
@@ -23740,13 +25388,23 @@ export interface components {
         };
         /**
          * SearchToolsResponse
-         * @description Every search instance ``POST /api/v1/search`` can name, or every fetch instance, by where it came from.
+         * @description A page of stored instances and all config instances for the requested kind.
          */
         SearchToolsResponse: {
             /** Config */
             config: components["schemas"]["ConfigSearchToolSchema"][];
+            /**
+             * Has More
+             * @description Whether more stored instances follow this page.
+             */
+            has_more: boolean;
             /** Stored */
             stored: components["schemas"]["ListedSearchToolSchema"][];
+            /**
+             * Stored Total
+             * @description Total number of stored instances of the requested kind.
+             */
+            stored_total: number;
         };
         /**
          * SelectorIndexResponse
@@ -23797,6 +25455,39 @@ export interface components {
             reason?: string | null;
             /** Transport */
             transport: string;
+        };
+        /**
+         * SessionErrorsPublic
+         * @description The failures of one kind a session holds, those another attempt recovered in groups of their own.
+         */
+        SessionErrorsPublic: {
+            /**
+             * Count
+             * @description How many failures of this kind, each request counted once.
+             */
+            count: number;
+            /** Error Class */
+            error_class: string | null;
+            /**
+             * Error Code
+             * @description The `Otari-Error-Code` the failures carried, where recorded.
+             */
+            error_code: string | null;
+            /**
+             * Error Reason
+             * @description The `Otari-Error-Reason` narrowing `error_code`, where recorded.
+             */
+            error_reason: string | null;
+            /**
+             * Kind
+             * @description The kind of span that failed, such as `llm`, `guardrail` or `tool`.
+             */
+            kind: string;
+            /**
+             * Recovered
+             * @description Whether a fallback answered and the gateway recorded successful request completion.
+             */
+            recovered: boolean;
         };
         /**
          * SessionModelPublic
@@ -23956,9 +25647,15 @@ export interface components {
             full_name?: string | null;
             /**
              * Invite
-             * @description An invitation token from a link emailed to this address. Where it names the same address, the account is verified at once and no verification email is sent.
+             * @description An invitation token from a link this deployment sent to this address, and to no other. Where it names the same address, the account is verified at once and no verification email is sent. A link an admin handed over was sent to no mailbox, so it claims nothing here.
              */
             invite?: string | null;
+            /**
+             * Ip Consent
+             * @description Whether the person agreed that the deployment stores the IP address and country of this request, which the providers in ip_consent_providers need to serve this person. Optional: false stores neither.
+             * @default false
+             */
+            ip_consent: boolean;
             /**
              * Password
              * @description The password to sign in with once verified. At least 8 characters, at most 72 bytes.
@@ -24039,6 +25736,16 @@ export interface components {
             /** Error Class */
             error_class: string | null;
             /**
+             * Error Code
+             * @description The ``Otari-Error-Code`` a gateway LLM call failed with, where one was recorded.
+             */
+            error_code?: string | null;
+            /**
+             * Error Reason
+             * @description The ``Otari-Error-Reason`` that narrows ``error_code``, such as why funds were insufficient.
+             */
+            error_reason?: string | null;
+            /**
              * Input Tokens
              * @description The whole prompt, cached tokens included.
              */
@@ -24070,9 +25777,10 @@ export interface components {
             otel_trace_id: string | null;
             /**
              * Outcome
+             * @description ``cancelled`` is a request the client stopped waiting for; it is not counted as an error.
              * @enum {string}
              */
-            outcome: "ok" | "error" | "unknown" | "blocked";
+            outcome: "ok" | "error" | "unknown" | "blocked" | "cancelled";
             /** Output Tokens */
             output_tokens: number | null;
             /** Parent Span Id */
@@ -24088,6 +25796,13 @@ export interface components {
             recovered: boolean;
             /** Request Id */
             request_id: string | null;
+            /** @description On a search node, what settlement charged for that search, beside and never inside any cost total. Null where no per-search figure applies: no charged line, a line whose calls were not all priced at one rate, a provider that bills per request, a failed search, or a provider whose search nodes do not tell a billed search apart. */
+            search_charge: components["schemas"]["SearchChargePublic"] | null;
+            /**
+             * Search Charge Lines
+             * @description On a model request, the web search and provider code execution lines settlement charged on its usage row. Empty otherwise.
+             */
+            search_charge_lines: components["schemas"]["SearchChargeLinePublic"][];
             /** Span Id */
             span_id: string;
             /** Start Time */
@@ -24128,6 +25843,12 @@ export interface components {
              * @description The authorization code from the provider's redirect.
              */
             code: string;
+            /**
+             * Ip Consent
+             * @description Whether the person agreed that the deployment stores the IP address and country of this request, which the providers in ip_consent_providers need to serve this person. Optional: false stores neither.
+             * @default false
+             */
+            ip_consent: boolean;
             /**
              * Iss
              * @description The 'iss' from the provider's redirect (RFC 9207), where it sent one. Checked against this connection's issuer when its discovery document advertises the parameter; a provider that does not advertise it sends none.
@@ -24209,6 +25930,22 @@ export interface components {
              * @description The identity this session speaks for.
              */
             user_id: string;
+        };
+        /** StaticChunking */
+        StaticChunking: {
+            /** Chunk Overlap Tokens */
+            chunk_overlap_tokens: number;
+            /** Max Chunk Size Tokens */
+            max_chunk_size_tokens: number;
+        };
+        /** StaticChunkingStrategy */
+        StaticChunkingStrategy: {
+            static: components["schemas"]["StaticChunking"];
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "static";
         };
         /**
          * StepOutcomePublic
@@ -24586,6 +26323,123 @@ export interface components {
             organization_id: string;
         };
         /**
+         * TaskBudget
+         * @description What one user means to spend on a branch, and what they have spent on it.
+         *
+         *     Advice for the agent working on the branch: no request is refused for it.
+         */
+        TaskBudget: {
+            /**
+             * History Tasks
+             * @description How many other branches `suggested_usd` was read from.
+             */
+            history_tasks: number;
+            /**
+             * Limit Usd
+             * @description The budget in force, or null when there is none.
+             */
+            limit_usd: number | null;
+            /**
+             * Source
+             * @description `set` when the user chose the budget, `history` when it is `suggested_usd`, null with no budget.
+             */
+            source: ("set" | "history") | null;
+            /**
+             * Spent Usd
+             * @description What the user's sessions on the branch cost, as far back as reports are kept.
+             */
+            spent_usd: number;
+            /**
+             * Suggested Usd
+             * @description What three of four of the user's other branches in the repository cost at most; null below five.
+             */
+            suggested_usd: number | null;
+        };
+        /** TaskBudgetState */
+        TaskBudgetState: {
+            /** Branch */
+            branch: string;
+            /**
+             * History Tasks
+             * @description How many other branches `suggested_usd` was read from.
+             */
+            history_tasks: number;
+            /**
+             * Limit Usd
+             * @description The budget in force, or null when there is none.
+             */
+            limit_usd: number | null;
+            /** Repo */
+            repo: string;
+            /**
+             * Source
+             * @description `set` when the user chose the budget, `history` when it is `suggested_usd`, null with no budget.
+             */
+            source: ("set" | "history") | null;
+            /**
+             * Spent Usd
+             * @description What the user's sessions on the branch cost, as far back as reports are kept.
+             */
+            spent_usd: number;
+            /**
+             * Suggested Usd
+             * @description What three of four of the user's other branches in the repository cost at most; null below five.
+             */
+            suggested_usd: number | null;
+        };
+        /** TaskBudgetUpdate */
+        TaskBudgetUpdate: {
+            /** Branch */
+            branch: string;
+            /**
+             * Limit Usd
+             * @description The budget in USD. Null removes the one set, so history decides again.
+             */
+            limit_usd: number | null;
+            /** Repo */
+            repo: string;
+        };
+        /** TaskContextRecorded */
+        TaskContextRecorded: {
+            /**
+             * Recorded
+             * @description False when the session already reported this repository and branch.
+             */
+            recorded: boolean;
+        };
+        /**
+         * TaskContextReport
+         * @description Where an agent's session is working, as the `otari hook` on its machine read it from Git.
+         */
+        TaskContextReport: {
+            /**
+             * Branch
+             * @description The branch checked out.
+             */
+            branch: string;
+            /**
+             * Harness
+             * @description The coding agent that ran the hook.
+             */
+            harness: string;
+            /**
+             * Observed At
+             * Format: date-time
+             * @description When the hook read it. A time in the future is read as now.
+             */
+            observed_at: string;
+            /**
+             * Repo
+             * @description The repository's name: `owner/name` from its origin remote, else its directory's name.
+             */
+            repo: string;
+            /**
+             * Session Id
+             * @description The harness's own id for the session, the one its requests carry.
+             */
+            session_id: string;
+        };
+        /**
          * TestServiceRequest
          * @description A (typically unsaved) URL to probe for reachability.
          */
@@ -24885,6 +26739,14 @@ export interface components {
             /** Count */
             count: number;
         };
+        /** TraceCountsByUserPublic */
+        TraceCountsByUserPublic: {
+            /**
+             * Items
+             * @description One entry per user with a matching session.
+             */
+            items: components["schemas"]["TraceUserCountPublic"][];
+        };
         /** TraceDetailPublic */
         TraceDetailPublic: {
             /**
@@ -24950,6 +26812,17 @@ export interface components {
              */
             error_count: number;
             /**
+             * Errors
+             * @description The session's failures by kind, at most twelve: those that fail the session first, then those another attempt recovered, each the most frequent first. A failed request counts once, by the span inside it that failed.
+             */
+            errors?: components["schemas"]["SessionErrorsPublic"][];
+            /**
+             * Fallback Count
+             * @description Requests a later choice served, after the first choice failed, at a higher or uncomparable price.
+             * @default 0
+             */
+            fallback_count: number;
+            /**
              * Harness
              * @description The agent or client that sent the requests, from its User-Agent.
              */
@@ -24971,11 +26844,29 @@ export interface components {
             /** Output Tokens */
             output_tokens: number;
             /**
+             * Pinned Count
+             * @description Requests the session's earlier provider served instead of the first choice, at a higher or uncomparable price.
+             * @default 0
+             */
+            pinned_count: number;
+            /**
              * Private
              * @description Whether any of its model requests was served inside an attested enclave, encrypted by the client.
              * @default false
              */
             private: boolean;
+            /**
+             * Routed Count
+             * @description Requests the ranker sent past the first choice with no failure, at a higher or uncomparable price.
+             * @default 0
+             */
+            routed_count: number;
+            /**
+             * Routing Extra Cost
+             * @description USD those requests cost over the first choice's rates for the same model, where both are priced.
+             * @default 0
+             */
+            routing_extra_cost: number;
             /**
              * Session Source
              * @description What grouped the session's requests: the client's own id, its agent harness's id, an OTLP conversation id, or nothing (a single request).
@@ -24996,6 +26887,12 @@ export interface components {
             step_count: number;
             /** Trace Id */
             trace_id: string;
+            /**
+             * Unpriced Count
+             * @description Served gateway model requests omitted from cost for lack of a price.
+             * @default 0
+             */
+            unpriced_count: number;
             /** User Id */
             user_id: string | null;
             /**
@@ -25049,6 +26946,12 @@ export interface components {
              */
             error_count: number;
             /**
+             * Fallback Count
+             * @description Requests a later choice served, after the first choice failed, at a higher or uncomparable price.
+             * @default 0
+             */
+            fallback_count: number;
+            /**
              * Harness
              * @description The agent or client that sent the requests, from its User-Agent.
              */
@@ -25065,11 +26968,29 @@ export interface components {
             /** Output Tokens */
             output_tokens: number;
             /**
+             * Pinned Count
+             * @description Requests the session's earlier provider served instead of the first choice, at a higher or uncomparable price.
+             * @default 0
+             */
+            pinned_count: number;
+            /**
              * Private
              * @description Whether any of its model requests was served inside an attested enclave, encrypted by the client.
              * @default false
              */
             private: boolean;
+            /**
+             * Routed Count
+             * @description Requests the ranker sent past the first choice with no failure, at a higher or uncomparable price.
+             * @default 0
+             */
+            routed_count: number;
+            /**
+             * Routing Extra Cost
+             * @description USD those requests cost over the first choice's rates for the same model, where both are priced.
+             * @default 0
+             */
+            routing_extra_cost: number;
             /**
              * Session Source
              * @description What grouped the session's requests: the client's own id, its agent harness's id, an OTLP conversation id, or nothing (a single request).
@@ -25090,6 +27011,12 @@ export interface components {
             step_count: number;
             /** Trace Id */
             trace_id: string;
+            /**
+             * Unpriced Count
+             * @description Served gateway model requests omitted from cost for lack of a price.
+             * @default 0
+             */
+            unpriced_count: number;
             /** User Id */
             user_id: string | null;
             /**
@@ -25097,6 +27024,13 @@ export interface components {
              * Format: uuid
              */
             workspace_id: string;
+        };
+        /** TraceUserCountPublic */
+        TraceUserCountPublic: {
+            /** Count */
+            count: number;
+            /** User Id */
+            user_id: string;
         };
         /**
          * TurnPublic
@@ -25348,6 +27282,20 @@ export interface components {
             update_available: boolean;
         };
         /**
+         * UpdateIpConsentRequest
+         * @description The caller's consent to the deployment storing their IP address, given or withdrawn.
+         * @example {
+         *       "consent": true
+         *     }
+         */
+        UpdateIpConsentRequest: {
+            /**
+             * Consent
+             * @description True stores the IP address and country of this request as the caller's consent, replacing any stored before. False withdraws the consent and erases the stored address and country.
+             */
+            consent: boolean;
+        };
+        /**
          * UpdateKeyRequest
          * @description Request model for updating a key.
          */
@@ -25364,7 +27312,10 @@ export interface components {
             end_user_budget_ids?: string[] | null;
             /** Exclude From Budget */
             exclude_from_budget?: boolean | null;
-            /** Expires At */
+            /**
+             * Expires At
+             * @description New expiration timestamp, or null to clear it. Where the deployment sets max_api_key_lifetime_days, the latest expiry allowed is the key's creation plus that many days, or the expiry it holds where that is later, and a key that has an expiry cannot have it cleared. A key with no expiry may keep none, or be given one at most that many days from now. Anything else is refused with 400. The stored expiry sent back is always accepted.
+             */
             expires_at?: string | null;
             /** Is Active */
             is_active?: boolean | null;
@@ -25419,7 +27370,10 @@ export interface components {
             end_user_budget_id?: string | null;
             /** End User Budget Ids */
             end_user_budget_ids?: string[] | null;
-            /** Expires At */
+            /**
+             * Expires At
+             * @description New expiration timestamp, or null to clear it. Where the deployment sets max_api_key_lifetime_days, the latest expiry allowed is the key's creation plus that many days, or the expiry it holds where that is later, and a key that has an expiry cannot have it cleared. A key with no expiry may keep none, or be given one at most that many days from now. Anything else is refused with 400. The stored expiry sent back is always accepted.
+             */
             expires_at?: string | null;
             /** Is Active */
             is_active?: boolean | null;
@@ -25607,6 +27561,11 @@ export interface components {
                 [key: string]: unknown;
             } | null;
         };
+        /** UsageCost */
+        UsageCost: {
+            /** Cost */
+            cost: number;
+        };
         /**
          * UsageCount
          * @description Total number of usage logs matching a set of filters.
@@ -25713,8 +27672,14 @@ export interface components {
             enclave_attestation?: components["schemas"]["EnclaveAttestationRecord"] | null;
             /** Endpoint */
             endpoint: string;
+            /** Error Code */
+            error_code?: string | null;
             /** Error Message */
             error_message: string | null;
+            /** Error Reason */
+            error_reason?: string | null;
+            /** First Choice Cost */
+            first_choice_cost?: number | null;
             /** Id */
             id: string;
             /** Latency Ms */
@@ -25741,6 +27706,8 @@ export interface components {
             request_group_id?: string | null;
             /** Requested Model */
             requested_model?: string | null;
+            /** Routing Move */
+            routing_move?: ("fallback" | "pinned" | "routed") | null;
             routing_plan?: components["schemas"]["RoutingPlanRecord"] | null;
             /** Selection Reason */
             selection_reason?: string | null;
@@ -25998,7 +27965,7 @@ export interface components {
          *
          *     ``tokens`` stays the raw provider-reported total (the field predates the
          *     composition split and external consumers may read it). The billed
-         *     composition fields are normalized via billing meters (see ``_billed_expr``):
+         *     composition fields are normalized via billing meters (see ``billed_expr``):
          *     ``input_tokens`` includes both cache buckets, so a chart derives fresh input
          *     as ``max(0, input_tokens - cache_read_tokens - cache_write_tokens)`` and the
          *     billed total as ``fresh + cache_read + cache_write + output``.
@@ -26401,19 +28368,6 @@ export interface components {
             /** User Id */
             user_id: string;
         };
-        /**
-         * ValidateInvitationRequest
-         * @description The preview lookup's body.
-         *
-         *     A ``POST`` with the token in the body rather than a ``GET`` with it in the
-         *     URL, matching ``AcceptInvitationRequest``: the token is a bearer-style
-         *     credential (see ``Invitation.token_hash``'s docstring), and a URL is one a
-         *     proxy or an access log routinely retains, which a request body is not.
-         */
-        ValidateInvitationRequest: {
-            /** Token */
-            token: string;
-        };
         /** ValidationError */
         ValidationError: {
             /** Context */
@@ -26443,6 +28397,415 @@ export interface components {
             license: string;
             /** Model Id */
             model_id: string;
+        };
+        /**
+         * VectorDatabaseConnectionPublic
+         * @description A workspace's connection as it is shown: never the key, only its last four characters.
+         */
+        VectorDatabaseConnectionPublic: {
+            /** Api Base */
+            api_base: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Default Embedding Dimension */
+            default_embedding_dimension: number | null;
+            /** Default Embedding Model */
+            default_embedding_model: string | null;
+            /** Has Api Key */
+            has_api_key: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Last4 */
+            last4: string | null;
+            last_probe: components["schemas"]["ConnectionProbe"];
+            /** Provider */
+            provider: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+            /**
+             * Workspace Id
+             * Format: uuid
+             */
+            workspace_id: string;
+        };
+        /**
+         * VectorDatabaseConnectionUpdate
+         * @description A change to a connection. Only the fields sent change; ``null`` clears an optional one.
+         *
+         *     A new ``api_base`` on a connection that holds a key needs that key again in the
+         *     same request, since the next call would send it to the new address.
+         */
+        VectorDatabaseConnectionUpdate: {
+            /** Api Base */
+            api_base?: string | null;
+            /** Api Key */
+            api_key?: string | null;
+            /** Default Embedding Dimension */
+            default_embedding_dimension?: number | null;
+            /** Default Embedding Model */
+            default_embedding_model?: string | null;
+            /** Provider */
+            provider?: string | null;
+        };
+        /**
+         * VectorDatabaseConnectionWrite
+         * @description A workspace's vector database, as a person connects it.
+         */
+        VectorDatabaseConnectionWrite: {
+            /**
+             * Api Base
+             * @description The database's URL. It must reach public addresses only.
+             */
+            api_base: string;
+            /**
+             * Api Key
+             * @description The database's key, if it takes one.
+             */
+            api_key?: string | null;
+            /** Default Embedding Dimension */
+            default_embedding_dimension?: number | null;
+            /** Default Embedding Model */
+            default_embedding_model?: string | null;
+            /**
+             * Provider
+             * @description The any-vector provider, such as qdrant.
+             */
+            provider: string;
+        };
+        /**
+         * VectorStoreCreateRequest
+         * @description OpenAI's create request, plus the embedding model the store is pinned to.
+         */
+        VectorStoreCreateRequest: {
+            /** Chunking Strategy */
+            chunking_strategy?: (components["schemas"]["AutoChunkingStrategy"] | components["schemas"]["StaticChunkingStrategy"]) | null;
+            /**
+             * Embedding Dimension
+             * @description The dimension of the model's vectors. When it is known the store's collection is created at once; otherwise the first ingested file sets it.
+             */
+            embedding_dimension?: number | null;
+            /**
+             * Embedding Model
+             * @description The embedding model the store is pinned to, as provider:model. Defaults to the workspace's connection's default, then the deployment's. It cannot be changed later.
+             */
+            embedding_model?: string | null;
+            expires_after?: components["schemas"]["ExpiresAfter"] | null;
+            /** File Ids */
+            file_ids?: string[] | null;
+            /** Metadata */
+            metadata?: {
+                [key: string]: string;
+            } | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Visibility
+             * @description Who in the workspace reaches the store: private, only keys of the user who created it; workspace, every key of the workspace that holds the vector store scopes. Only the store's creator may change it. Defaults to private.
+             * @default private
+             * @enum {string}
+             */
+            visibility: "private" | "workspace";
+        };
+        /** VectorStoreDeleted */
+        VectorStoreDeleted: {
+            /**
+             * Deleted
+             * @default true
+             */
+            deleted: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Object
+             * @default vector_store.deleted
+             * @constant
+             */
+            object: "vector_store.deleted";
+        };
+        /** VectorStoreFileCreateRequest */
+        VectorStoreFileCreateRequest: {
+            /** Attributes */
+            attributes?: {
+                [key: string]: string | number | boolean;
+            } | null;
+            /** Chunking Strategy */
+            chunking_strategy?: (components["schemas"]["AutoChunkingStrategy"] | components["schemas"]["StaticChunkingStrategy"]) | null;
+            /** File Id */
+            file_id: string;
+        };
+        /** VectorStoreFileDeleted */
+        VectorStoreFileDeleted: {
+            /**
+             * Deleted
+             * @default true
+             */
+            deleted: boolean;
+            /** Id */
+            id: string;
+            /**
+             * Object
+             * @default vector_store.file.deleted
+             * @constant
+             */
+            object: "vector_store.file.deleted";
+        };
+        /** VectorStoreFileList */
+        VectorStoreFileList: {
+            /** Data */
+            data: components["schemas"]["VectorStoreFileObject"][];
+            /** First Id */
+            first_id: string | null;
+            /** Has More */
+            has_more: boolean;
+            /** Last Id */
+            last_id: string | null;
+            /**
+             * Object
+             * @default list
+             * @constant
+             */
+            object: "list";
+        };
+        /**
+         * VectorStoreFileObject
+         * @description One attached file in OpenAI's vector store file shape. ``id`` is the file's own id.
+         */
+        VectorStoreFileObject: {
+            /** Attributes */
+            attributes: {
+                [key: string]: string | number | boolean;
+            } | null;
+            chunking_strategy: components["schemas"]["StaticChunkingStrategy"];
+            /** Created At */
+            created_at: number;
+            /** Id */
+            id: string;
+            last_error: components["schemas"]["LastError"] | null;
+            /**
+             * Object
+             * @default vector_store.file
+             * @constant
+             */
+            object: "vector_store.file";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "in_progress" | "completed" | "failed" | "cancelled";
+            /** Usage Bytes */
+            usage_bytes: number;
+            /** Vector Store Id */
+            vector_store_id: string;
+        };
+        /**
+         * VectorStoreFileUpdateRequest
+         * @description OpenAI's update request for an attached file: its attributes, replaced whole. ``null`` clears them.
+         */
+        VectorStoreFileUpdateRequest: {
+            /** Attributes */
+            attributes: {
+                [key: string]: string | number | boolean;
+            } | null;
+        };
+        /** VectorStoreList */
+        VectorStoreList: {
+            /** Data */
+            data: components["schemas"]["VectorStoreObject"][];
+            /** First Id */
+            first_id: string | null;
+            /** Has More */
+            has_more: boolean;
+            /** Last Id */
+            last_id: string | null;
+            /**
+             * Object
+             * @default list
+             * @constant
+             */
+            object: "list";
+        };
+        /**
+         * VectorStoreObject
+         * @description One store in OpenAI's vector store shape.
+         */
+        VectorStoreObject: {
+            /** Created At */
+            created_at: number;
+            /** Embedding Dimension */
+            embedding_dimension: number | null;
+            /** Embedding Model */
+            embedding_model: string;
+            expires_after: components["schemas"]["ExpiresAfter"] | null;
+            /** Expires At */
+            expires_at: number | null;
+            file_counts: components["schemas"]["FileCounts"];
+            /** Id */
+            id: string;
+            /** Last Active At */
+            last_active_at: number | null;
+            /** Metadata */
+            metadata: {
+                [key: string]: string;
+            };
+            /** Name */
+            name: string | null;
+            /**
+             * Object
+             * @default vector_store
+             * @constant
+             */
+            object: "vector_store";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "expired" | "in_progress" | "completed";
+            /** Usage Bytes */
+            usage_bytes: number;
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "private" | "workspace";
+        };
+        /** VectorStoreSearchContent */
+        VectorStoreSearchContent: {
+            /** Text */
+            text: string;
+            /**
+             * Type
+             * @default text
+             * @constant
+             */
+            type: "text";
+        };
+        /**
+         * VectorStoreSearchRequest
+         * @description OpenAI's vector store search request, with Otari's ``search_mode``.
+         */
+        VectorStoreSearchRequest: {
+            /**
+             * Filters
+             * @description A filter on the files' attributes, as they are now.
+             */
+            filters?: components["schemas"]["ComparisonFilter"] | components["schemas"]["CompoundFilter"] | null;
+            /**
+             * Max Num Results
+             * @default 10
+             */
+            max_num_results: number;
+            /**
+             * Query
+             * @description The text to search for, at most 8000 characters. A list may hold one string only.
+             */
+            query: string | string[];
+            ranking_options?: components["schemas"]["RankingOptions"] | null;
+            /**
+             * Rewrite Query
+             * @description Not supported: true is refused with 400.
+             * @default false
+             */
+            rewrite_query: boolean;
+            /**
+             * Search Mode
+             * @description Otari's own. auto runs hybrid search where the database supports it and no positive score_threshold is set, and vector search otherwise; hybrid and vector force one, and hybrid is refused with 400 where the database cannot run it or a positive score_threshold is set.
+             * @default auto
+             * @enum {string}
+             */
+            search_mode: "auto" | "hybrid" | "vector";
+        };
+        /**
+         * VectorStoreSearchResult
+         * @description One matching chunk. A file with several matching chunks appears once per chunk.
+         */
+        VectorStoreSearchResult: {
+            /** Attributes */
+            attributes: {
+                [key: string]: string | number | boolean;
+            } | null;
+            /** Content */
+            content: components["schemas"]["VectorStoreSearchContent"][];
+            /** File Id */
+            file_id: string;
+            /** Filename */
+            filename: string;
+            /**
+             * Score
+             * @description Higher is better, between 0 and 1. Hybrid scores are a rank fusion's.
+             */
+            score: number;
+        };
+        /** VectorStoreSearchResultsPage */
+        VectorStoreSearchResultsPage: {
+            /** Data */
+            data: components["schemas"]["VectorStoreSearchResult"][];
+            /**
+             * Has More
+             * @default false
+             */
+            has_more: boolean;
+            /**
+             * Incomplete
+             * @description Otari's own: true when more chunks may match than are returned, because the search reached the 200 chunks it looks at before finding max_num_results, a file the filter still selects was ingested again while it ran (except in a store past the file limits, where the files are not named to the database), or checking the hits reached its one-second limit before max_num_results were found while the database could have had more.
+             * @default false
+             */
+            incomplete: boolean;
+            /** Next Page */
+            next_page?: string | null;
+            /**
+             * Object
+             * @default vector_store.search_results.page
+             * @constant
+             */
+            object: "vector_store.search_results.page";
+            /**
+             * Search Mode
+             * @description Otari's own: the search that ran, or null where none ran because the store had nothing to search.
+             */
+            search_mode: ("hybrid" | "vector") | null;
+            /** Search Query */
+            search_query: string[];
+        };
+        /**
+         * VectorStoreUpdateRequest
+         * @description OpenAI's modify request, plus ``visibility``. ``embedding_model`` and ``embedding_dimension`` are refused.
+         */
+        VectorStoreUpdateRequest: {
+            /** Embedding Dimension */
+            embedding_dimension?: number | null;
+            /** Embedding Model */
+            embedding_model?: string | null;
+            expires_after?: components["schemas"]["ExpiresAfter"] | null;
+            /** Metadata */
+            metadata?: {
+                [key: string]: string;
+            } | null;
+            /** Name */
+            name?: string | null;
+            /**
+             * Visibility
+             * @description Who in the workspace reaches the store: private, only keys of the user who created it; workspace, every key of the workspace that holds the vector store scopes. Only the store's creator may change it.
+             */
+            visibility?: ("private" | "workspace") | null;
+        };
+        /** VendorFilterOption */
+        VendorFilterOption: {
+            /** Model Count */
+            model_count: number;
+            /**
+             * Name
+             * @description The maker as the catalog names it, which is what a maker list stores.
+             */
+            name: string;
         };
         /** VerifyEmailRequest */
         VerifyEmailRequest: {
@@ -27539,6 +29902,75 @@ export interface components {
             /** Data */
             data: components["schemas"]["WorkspaceMemberPublic"][];
         };
+        /** WorkspaceProviderFiltersPublic */
+        WorkspaceProviderFiltersPublic: {
+            /**
+             * Allowed Providers
+             * @description Null allows every provider.
+             */
+            allowed_providers?: string[] | null;
+            /**
+             * Allowed Vendors
+             * @description Null allows every model maker.
+             */
+            allowed_vendors?: string[] | null;
+            /**
+             * Blocked Hosted Providers
+             * @description Hosted providers the provider lists keep from the workspace, by name, with the level that does: the organization's wherever both do.
+             */
+            blocked_hosted_providers: {
+                [key: string]: "organization" | "workspace";
+            };
+            /**
+             * Blocked Keys
+             * @description Organization provider keys the provider lists keep from the workspace, by key id, as above.
+             */
+            blocked_keys: {
+                [key: string]: "organization" | "workspace";
+            };
+            /** Blocked Providers */
+            blocked_providers?: string[];
+            /** Blocked Vendors */
+            blocked_vendors?: string[];
+            /** @description The organization's lists, which apply to the workspace and cannot be changed here. */
+            organization: components["schemas"]["ProviderFilterLists"];
+            /**
+             * Version
+             * @description Identifies the workspace and its saved list values.
+             */
+            version: string;
+        };
+        /**
+         * WorkspaceProviderFiltersRequest
+         * @description What one workspace allows and blocks, inside what its organization allows.
+         */
+        WorkspaceProviderFiltersRequest: {
+            /**
+             * Allowed Providers
+             * @description Only these providers serve requests here, whichever source pays: a hosted provider by its name, with a region folded to its provider, and an organization key by its provider type. A provider added later stays off until it is listed. Null or empty allows every provider; omitting the field keeps the stored list.
+             */
+            allowed_providers?: string[] | null;
+            /**
+             * Allowed Vendors
+             * @description Only models these makers built are served here, on any provider: the catalog's `vendor`. Null or empty allows every maker; omitting the field keeps the stored list.
+             */
+            allowed_vendors?: string[] | null;
+            /**
+             * Blocked Providers
+             * @description These providers never serve requests here, including through the organization's own keys. Null or empty blocks none; omitting the field keeps the stored list. A name may not be on both lists.
+             */
+            blocked_providers?: string[] | null;
+            /**
+             * Blocked Vendors
+             * @description Models these makers built are never served here, on any provider. Null or empty blocks none; omitting the field keeps the stored list.
+             */
+            blocked_vendors?: string[] | null;
+            /**
+             * Expected Version
+             * @description Version of the owner and lists being edited. A stale version returns 409.
+             */
+            expected_version?: string | null;
+        };
         /**
          * WorkspaceProviderKeyOverridePublic
          * @description The effective view for one workspace+key: raw override flags plus the resolution.
@@ -27935,6 +30367,98 @@ export interface operations {
             };
         };
     };
+    "audit-list_deployment_audit_events": {
+        parameters: {
+            query?: {
+                /** @description Only changes in this organization. */
+                organization_id?: string | null;
+                /** @description Events per page. */
+                limit?: number;
+                /** @description Only changes in this workspace. */
+                workspace_id?: string | null;
+                /** @description Only changes to this kind of row, such as 'api_keys'. */
+                resource_type?: string | null;
+                /** @description Only changes to this row. */
+                resource_id?: string | null;
+                /** @description Only changes this person made. */
+                actor_user_id?: string | null;
+                /** @description Only changes at or after this time. */
+                since?: string | null;
+                /** @description Only changes before this time. */
+                until?: string | null;
+                /** @description The previous page's next_cursor. */
+                cursor?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEventListPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "audit-export_deployment_audit_events": {
+        parameters: {
+            query?: {
+                /** @description Only changes in this organization. */
+                organization_id?: string | null;
+                /** @description Only changes in this workspace. */
+                workspace_id?: string | null;
+                /** @description Only changes to this kind of row, such as 'api_keys'. */
+                resource_type?: string | null;
+                /** @description Only changes to this row. */
+                resource_id?: string | null;
+                /** @description Only changes this person made. */
+                actor_user_id?: string | null;
+                /** @description Only changes at or after this time. */
+                since?: string | null;
+                /** @description Only changes before this time. */
+                until?: string | null;
+                /** @description The previous page's next_cursor. */
+                cursor?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     "admin-list_blocked_emails": {
         parameters: {
             query?: {
@@ -28153,6 +30677,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PasswordLinkPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "receipts-report_task_context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskContextReport"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskContextRecorded"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "receipts-read_task_budget": {
+        parameters: {
+            query: {
+                repo: string;
+                branch: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskBudgetState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "receipts-set_task_budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskBudgetUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskBudgetState"];
                 };
             };
             /** @description Validation Error */
@@ -28900,6 +31522,39 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["UpdateAvatarRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CallerIdentityPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "auth-update_own_ip_consent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateIpConsentRequest"];
             };
         };
         responses: {
@@ -29840,6 +32495,8 @@ export interface operations {
                 search?: string | null;
                 /** @description For a signed-in caller, list only what a request billed to this workspace may call, with its own disabled keys and model lists applied. A workspace the caller cannot see answers 404. Ignored for an API key, which already names its workspace. */
                 workspace_id?: string | null;
+                /** @description With `workspace_id`, `hidden` lists instead only the models the workspace's provider and model maker filters hide: those no provider it allows serves. Their prices are every provider's. */
+                provider_filters?: "apply" | "hidden";
                 /** @description Number of matching models to skip. */
                 skip?: number;
                 /** @description Maximum number of models to return. */
@@ -29904,6 +32561,10 @@ export interface operations {
             query?: {
                 /** @description For a signed-in caller, only the offerings a request billed to this workspace may call. */
                 workspace_id?: string | null;
+                /** @description Include blocked offerings to explain organization policy. They cannot serve requests. */
+                include_filtered?: boolean;
+                /** @description Fill each offering's `speed_7d`, for a caller that reads usage. */
+                include_speed?: boolean;
             };
             header?: never;
             path: {
@@ -29933,10 +32594,43 @@ export interface operations {
             };
         };
     };
+    "catalog-preview_provider_filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderFilterPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderFilterPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     "catalog-list_catalog_providers": {
         parameters: {
             query?: {
-                /** @description For a signed-in caller, only the providers a request billed to this workspace may call. */
+                /** @description For a signed-in caller, only count models a request billed to this workspace may call. */
                 workspace_id?: string | null;
                 /** @description Number of providers to skip. */
                 skip?: number;
@@ -30776,6 +33470,46 @@ export interface operations {
                 content: {
                     "*/*": string;
                     "application/octet-stream": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-list_all_forgotten_vector_stores": {
+        parameters: {
+            query?: {
+                /** @description Only this workspace's records. */
+                workspace_id?: string | null;
+                /** @description How many to return, 1 to 100. */
+                limit?: number;
+                /** @description Sort by created_at. */
+                order?: "asc" | "desc";
+                /** @description An id from a previous page. */
+                after?: string | null;
+                /** @description An id from a previous page. */
+                before?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForgottenVectorStoreList"];
                 };
             };
             /** @description Validation Error */
@@ -31924,7 +34658,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AcceptInvitationRequest"];
+                "application/json": components["schemas"]["InvitationTokenRequest"];
             };
         };
         responses: {
@@ -31934,8 +34668,39 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AcceptInvitationResultPublic"];
+                    "application/json": components["schemas"]["AcceptedInvitationPublic"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "invitations-decline_invitation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InvitationTokenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -31957,7 +34722,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ValidateInvitationRequest"];
+                "application/json": components["schemas"]["InvitationTokenRequest"];
             };
         };
         responses: {
@@ -31967,7 +34732,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InvitationPreviewPublic"];
+                    "application/json": components["schemas"]["InvitationFactsPublic"];
                 };
             };
             /** @description Validation Error */
@@ -31997,6 +34762,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeyBudgetPublic"];
+                };
+            };
+        };
+    };
+    "key-put_key_budget_limit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["KeyLimitUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeyBudgetPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -32098,6 +34896,8 @@ export interface operations {
                 bucket?: "hour" | "day";
                 /** @description Which breakdowns to compute; repeatable (dimensions=model&dimensions=user). Each value names the 'by_<value>' response field it fills, except 'status_code', which fills the failure taxonomy in 'errors_by_status_code'. Omit for every breakdown (the default); pass 'none' for a totals-and-series-only response. Each dimension left out skips one GROUP BY scan, so a caller that reads only the tiles or the time series should say so. Fields that were not requested come back empty. */
                 dimensions?: ("model" | "user" | "api_key" | "source" | "source_label" | "endpoint" | "provider" | "channel" | "policy" | "workspace" | "status_code" | "tool" | "none")[] | null;
+                /** @description Set false to skip the time series and return an empty series */
+                include_series?: boolean;
                 /** @description A tag key to break spend down by, returned as `by_tag`. Rows that do not carry the tag group under a null key. */
                 group_by_tag?: string | null;
             };
@@ -34213,6 +37013,94 @@ export interface operations {
             };
         };
     };
+    "audit-list_organization_audit_events": {
+        parameters: {
+            query?: {
+                /** @description Events per page. */
+                limit?: number;
+                /** @description Only changes in this workspace. */
+                workspace_id?: string | null;
+                /** @description Only changes to this kind of row, such as 'api_keys'. */
+                resource_type?: string | null;
+                /** @description Only changes to this row. */
+                resource_id?: string | null;
+                /** @description Only changes this person made. */
+                actor_user_id?: string | null;
+                /** @description Only changes at or after this time. */
+                since?: string | null;
+                /** @description Only changes before this time. */
+                until?: string | null;
+                /** @description The previous page's next_cursor. */
+                cursor?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditEventListPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "audit-export_organization_audit_events": {
+        parameters: {
+            query?: {
+                /** @description Only changes in this workspace. */
+                workspace_id?: string | null;
+                /** @description Only changes to this kind of row, such as 'api_keys'. */
+                resource_type?: string | null;
+                /** @description Only changes to this row. */
+                resource_id?: string | null;
+                /** @description Only changes this person made. */
+                actor_user_id?: string | null;
+                /** @description Only changes at or after this time. */
+                since?: string | null;
+                /** @description Only changes before this time. */
+                until?: string | null;
+                /** @description The previous page's next_cursor. */
+                cursor?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     "routing-list_automatic_fallbacks": {
         parameters: {
             query?: {
@@ -35777,6 +38665,44 @@ export interface operations {
             };
         };
     };
+    "organizations-list_active_organization_member_invitations": {
+        parameters: {
+            query?: {
+                /** @description Number of records to skip */
+                skip?: number;
+                /** @description Maximum number of records to return */
+                limit?: number;
+                /** @description Only the invitations whose invitee will be in this workspace once they join: those that offer it, and those that offer the organization's owner or admin role. */
+                workspace_id?: string | null;
+                /** @description Only the invitations to these addresses. Repeat the parameter for several. */
+                email?: string[] | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationInvitationsPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     "organizations-invite_active_organization_member": {
         parameters: {
             query?: never;
@@ -35796,7 +38722,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["InviteOrganizationMemberResultPublic"];
+                    "application/json": components["schemas"]["IssuedInvitationPublic"];
                 };
             };
             /** @description Validation Error */
@@ -35829,7 +38755,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["BulkInviteOrganizationMembersResultPublic"];
+                    "application/json": components["schemas"]["BulkInvitationsPublic"];
                 };
             };
             /** @description Validation Error */
@@ -35843,7 +38769,36 @@ export interface operations {
             };
         };
     };
-    "organizations-revoke_active_organization_member_invitation": {
+    "organizations-cancel_active_organization_member_invitation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                invitation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "organizations-resend_active_organization_member_invitation": {
         parameters: {
             query?: never;
             header?: never;
@@ -35860,38 +38815,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Message"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    "organizations-reissue_active_organization_member_invitation": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                invitation_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["InviteOrganizationMemberResultPublic"];
+                    "application/json": components["schemas"]["IssuedInvitationPublic"];
                 };
             };
             /** @description Validation Error */
@@ -35914,6 +38838,8 @@ export interface operations {
                 limit?: number;
                 /** @description Narrow to members whose name or email contains this text, case-insensitively. */
                 search?: string | null;
+                /** @description List the memberships that ended this way instead of the current ones. Organization owners and admins only. */
+                ended?: ("invitation_declined" | "invitation_revoked" | "removed_by_admin") | null;
             };
             header?: never;
             path?: never;
@@ -35986,6 +38912,37 @@ export interface operations {
                 "application/json": components["schemas"]["ActiveOrganizationMemberUpdateRequest"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ActiveOrganizationMemberPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "organizations-restore_active_organization_member": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                organization_member_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             200: {
@@ -36107,102 +39064,6 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    "organizations-list_caller_pending_memberships": {
-        parameters: {
-            query?: {
-                /** @description Number of records to skip */
-                skip?: number;
-                /** @description Maximum number of records to return */
-                limit?: number;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PendingOrganizationInvitationsPublic"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    "organizations-accept_caller_pending_membership": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                organization_member_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["AcceptedMembershipPublic"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    "organizations-decline_caller_pending_membership": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                organization_member_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Message"];
-                };
             };
             /** @description Validation Error */
             422: {
@@ -36398,6 +39259,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OrganizationMembershipContextPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "organization-provider-filters-get_organization_provider_filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationProviderFiltersPublic"];
+                };
+            };
+        };
+    };
+    "organization-provider-filters-set_organization_provider_filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrganizationProviderFiltersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationProviderFiltersPublic"];
                 };
             };
             /** @description Validation Error */
@@ -36896,6 +39810,145 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["OrgProviderKeyPublic"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "receipts-list_receipts": {
+        parameters: {
+            query?: {
+                /** @description Return logs with timestamp >= start_date (ISO 8601 or Unix epoch seconds) */
+                start_date?: string | null;
+                /** @description Return logs with timestamp < end_date (ISO 8601 or Unix epoch seconds) */
+                end_date?: string | null;
+                /** @description Filter to one or more users; repeatable (user_id=a&user_id=b). Several values match any of them. At most 50 per call. */
+                user_id?: string[] | null;
+                /** @description Only usage recorded in this workspace. */
+                workspace_id?: string | null;
+                skip?: number;
+                limit?: number;
+                /** @description Add the caller's own budget to each branch they worked on or set one for. */
+                with_budget?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptList"];
+                };
+            };
+            /** @description The caller cannot read `workspace_id`, or it does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "receipts-set_own_task_budget": {
+        parameters: {
+            query?: {
+                /** @description Only usage recorded in this workspace. */
+                workspace_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TaskBudgetUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskBudgetState"];
+                };
+            };
+            /** @description The caller reported this branch in no workspace in scope, or cannot read `workspace_id`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "receipts-read_receipt": {
+        parameters: {
+            query: {
+                repo: string;
+                branch: string;
+                /** @description Return logs with timestamp >= start_date (ISO 8601 or Unix epoch seconds) */
+                start_date?: string | null;
+                /** @description Return logs with timestamp < end_date (ISO 8601 or Unix epoch seconds) */
+                end_date?: string | null;
+                /** @description Filter to one or more users; repeatable (user_id=a&user_id=b). Several values match any of them. At most 50 per call. */
+                user_id?: string[] | null;
+                /** @description Only usage recorded in this workspace. */
+                workspace_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReceiptDetail"];
+                };
+            };
+            /** @description No usage row in scope belongs to this branch, or the caller cannot read `workspace_id`. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
@@ -37481,7 +40534,7 @@ export interface operations {
                 skip?: number;
                 limit?: number;
                 /** @description What to order by. Latency runs from a session's start to its last activity. */
-                sort?: "last_activity" | "latency" | "tokens" | "cost" | "errors";
+                sort?: "last_activity" | "latency" | "tokens" | "cost" | "errors" | "spans";
                 /** @description The direction of `sort`. */
                 order?: "asc" | "desc";
                 /** @description Only sessions in this workspace. Narrows the caller's scope; never widens it. */
@@ -37600,6 +40653,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TraceCountPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "organization-traces-count_traces_by_user": {
+        parameters: {
+            query?: {
+                /** @description Only sessions in this workspace. Narrows the caller's scope; never widens it. */
+                workspace_id?: string | null;
+                /** @description Sessions active at or after this instant (ISO 8601). */
+                start?: string | null;
+                /** @description Sessions started before this instant (ISO 8601). */
+                end?: string | null;
+                /** @description Owning users. */
+                user_id?: string[] | null;
+                /** @description API keys. */
+                api_key_id?: string[] | null;
+                /** @description Sessions with an LLM call recorded under any of these model ids (exact match). */
+                model?: string[] | null;
+                /** @description Agent harnesses. */
+                harness?: string[] | null;
+                /** @description What grouped the session. */
+                session_source?: ("client" | "harness" | "otlp" | "none")[] | null;
+                /** @description Only sessions with, or without, an unrecovered error. */
+                has_error?: boolean | null;
+                /** @description Part of a trace id, session name, harness or user id, in any case. */
+                q?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceCountsByUserPublic"];
                 };
             };
             /** @description Validation Error */
@@ -38002,6 +41105,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageEntry"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "organization-usage-organization_usage_cost": {
+        parameters: {
+            query?: {
+                /** @description Return logs with timestamp >= start_date (ISO 8601 or Unix epoch seconds) */
+                start_date?: string | null;
+                /** @description Return logs with timestamp < end_date (ISO 8601 or Unix epoch seconds) */
+                end_date?: string | null;
+                /** @description Filter to one or more users; repeatable (user_id=a&user_id=b). Several values match any of them. At most 50 per call. */
+                user_id?: string[] | null;
+                /** @description Only usage recorded in this workspace. */
+                workspace_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageCost"];
                 };
             };
             /** @description Validation Error */
@@ -38460,6 +41601,8 @@ export interface operations {
                 bucket?: "hour" | "day";
                 /** @description Which breakdowns to compute; repeatable (dimensions=model&dimensions=user). Each value names the 'by_<value>' response field it fills, except 'status_code', which fills the failure taxonomy in 'errors_by_status_code'. Omit for every breakdown (the default); pass 'none' for a totals-and-series-only response. Each dimension left out skips one GROUP BY scan, so a caller that reads only the tiles or the time series should say so. Fields that were not requested come back empty. */
                 dimensions?: ("model" | "user" | "api_key" | "source" | "source_label" | "endpoint" | "provider" | "channel" | "policy" | "workspace" | "status_code" | "tool" | "none")[] | null;
+                /** @description Set false to skip the time series and return an empty series */
+                include_series?: boolean;
                 /** @description A tag key to break spend down by, returned as `by_tag`. Rows that do not carry the tag group under a null key. */
                 group_by_tag?: string | null;
                 /** @description Also compute 'totals.p95_latency_ms', the 95th-percentile total latency over the requests, which sorts the window's latencies. Off by default, so a caller that does not show it does not pay for it. */
@@ -40732,6 +43875,10 @@ export interface operations {
             query?: {
                 /** @description Which instances to list: 'search' (the default) or 'fetch'. */
                 kind?: "search" | "fetch";
+                /** @description Number of stored tools to skip */
+                skip?: number;
+                /** @description Maximum number of stored tools per page */
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -41652,7 +44799,7 @@ export interface operations {
                 skip?: number;
                 limit?: number;
                 /** @description What to order by. Latency runs from a session's start to its last activity. */
-                sort?: "last_activity" | "latency" | "tokens" | "cost" | "errors";
+                sort?: "last_activity" | "latency" | "tokens" | "cost" | "errors" | "spans";
                 /** @description The direction of `sort`. */
                 order?: "asc" | "desc";
                 /** @description Only sessions in this workspace. Narrows the caller's scope; never widens it. */
@@ -41771,6 +44918,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TraceCountPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "traces-count_traces_by_user": {
+        parameters: {
+            query?: {
+                /** @description Only sessions in this workspace. Narrows the caller's scope; never widens it. */
+                workspace_id?: string | null;
+                /** @description Sessions active at or after this instant (ISO 8601). */
+                start?: string | null;
+                /** @description Sessions started before this instant (ISO 8601). */
+                end?: string | null;
+                /** @description Owning users. */
+                user_id?: string[] | null;
+                /** @description API keys. */
+                api_key_id?: string[] | null;
+                /** @description Sessions with an LLM call recorded under any of these model ids (exact match). */
+                model?: string[] | null;
+                /** @description Agent harnesses. */
+                harness?: string[] | null;
+                /** @description What grouped the session. */
+                session_source?: ("client" | "harness" | "otlp" | "none")[] | null;
+                /** @description Only sessions with, or without, an unrecovered error. */
+                has_error?: boolean | null;
+                /** @description Part of a trace id, session name, harness or user id, in any case. */
+                q?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TraceCountsByUserPublic"];
                 };
             };
             /** @description Validation Error */
@@ -42690,6 +45887,8 @@ export interface operations {
                 bucket?: "hour" | "day";
                 /** @description Which breakdowns to compute; repeatable (dimensions=model&dimensions=user). Each value names the 'by_<value>' response field it fills, except 'status_code', which fills the failure taxonomy in 'errors_by_status_code'. Omit for every breakdown (the default); pass 'none' for a totals-and-series-only response. Each dimension left out skips one GROUP BY scan, so a caller that reads only the tiles or the time series should say so. Fields that were not requested come back empty. */
                 dimensions?: ("model" | "user" | "api_key" | "source" | "source_label" | "endpoint" | "provider" | "channel" | "policy" | "workspace" | "status_code" | "tool" | "none")[] | null;
+                /** @description Set false to skip the time series and return an empty series */
+                include_series?: boolean;
                 /** @description A tag key to break spend down by, returned as `by_tag`. Rows that do not carry the tag group under a null key. */
                 group_by_tag?: string | null;
                 /** @description Also compute 'totals.p95_latency_ms', the 95th-percentile total latency over the requests, which sorts the window's latencies. Off by default, so a caller that does not show it does not pay for it. */
@@ -42993,6 +46192,435 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
                 };
+            };
+        };
+    };
+    "vector-stores-list_vector_stores": {
+        parameters: {
+            query?: {
+                /** @description How many to return, 1 to 100. */
+                limit?: number;
+                /** @description Sort by created_at. */
+                order?: "asc" | "desc";
+                /** @description An id from a previous page. */
+                after?: string | null;
+                /** @description An id from a previous page. */
+                before?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorStoreList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-create_vector_store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VectorStoreCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorStoreObject"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-get_vector_store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vector_store_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorStoreObject"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-modify_vector_store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vector_store_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VectorStoreUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorStoreObject"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-delete_vector_store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vector_store_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorStoreDeleted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-list_vector_store_files": {
+        parameters: {
+            query?: {
+                /** @description How many to return, 1 to 100. */
+                limit?: number;
+                /** @description Sort by created_at. */
+                order?: "asc" | "desc";
+                /** @description An id from a previous page. */
+                after?: string | null;
+                /** @description An id from a previous page. */
+                before?: string | null;
+                /** @description Only files at this status. */
+                filter?: ("in_progress" | "completed" | "failed" | "cancelled") | null;
+            };
+            header?: never;
+            path: {
+                vector_store_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorStoreFileList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-create_vector_store_file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vector_store_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VectorStoreFileCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorStoreFileObject"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-get_vector_store_file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vector_store_id: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorStoreFileObject"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-update_vector_store_file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vector_store_id: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VectorStoreFileUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorStoreFileObject"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-delete_vector_store_file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vector_store_id: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorStoreFileDeleted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-search_vector_store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                vector_store_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VectorStoreSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorStoreSearchResultsPage"];
+                };
+            };
+            /** @description An option or filter Otari does not serve, or a query it refuses. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The key lacks files:read or inference:run, or the embeddings call was refused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The key reaches no such vector store. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The store is being deleted, its embedding model no longer resolves, or its collection or the query's vector cannot serve this search (dimension or keyword index). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description The key is over its rate limit. Retry-After gives the wait in seconds. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The vector database is no longer configured or has changed, refused the request, could not be reached or has lost the collection; or the embedding model returned no vector. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The vector database part of the search ran past its deadline. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };
@@ -45128,6 +48756,15 @@ export interface operations {
                     "application/json": components["schemas"]["Message"];
                 };
             };
+            /** @description The caller does not manage the workspace, or the member is an organization owner or admin the caller does not outrank in the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationRefusal"];
+                };
+            };
             /** @description Validation Error */
             422: {
                 headers: {
@@ -45161,6 +48798,81 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceMemberPublic"];
+                };
+            };
+            /** @description The caller does not manage the workspace, or the member is an organization owner or admin the caller does not outrank in the organization. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrganizationRefusal"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "workspace-hosted-providers-get_workspace_provider_filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceProviderFiltersPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "workspace-hosted-providers-set_workspace_provider_filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceProviderFiltersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceProviderFiltersPublic"];
                 };
             };
             /** @description Validation Error */
@@ -45593,6 +49305,311 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Message"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-get_vector_database_connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorDatabaseConnectionPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-put_vector_database_connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VectorDatabaseConnectionWrite"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorDatabaseConnectionPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-delete_vector_database_connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-update_vector_database_connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VectorDatabaseConnectionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorDatabaseConnectionPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-test_vector_database_connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorDatabaseConnectionPublic"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-list_managed_vector_stores": {
+        parameters: {
+            query?: {
+                /** @description How many to return, 1 to 100. */
+                limit?: number;
+                /** @description Sort by created_at. */
+                order?: "asc" | "desc";
+                /** @description An id from a previous page. */
+                after?: string | null;
+                /** @description An id from a previous page. */
+                before?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedVectorStoreList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-list_forgotten_vector_stores": {
+        parameters: {
+            query?: {
+                /** @description How many to return, 1 to 100. */
+                limit?: number;
+                /** @description Sort by created_at. */
+                order?: "asc" | "desc";
+                /** @description An id from a previous page. */
+                after?: string | null;
+                /** @description An id from a previous page. */
+                before?: string | null;
+            };
+            header?: never;
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForgottenVectorStoreList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-delete_managed_vector_store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                vector_store_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VectorStoreDeleted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    "vector-stores-forget_vector_store": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                vector_store_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForgottenVectorStorePublic"];
                 };
             };
             /** @description Validation Error */

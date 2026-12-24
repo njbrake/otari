@@ -40,6 +40,7 @@ def _stub_preamble(monkeypatch: pytest.MonkeyPatch) -> None:
             exclude_from_budget=False,
             reject_user_mismatch=None,
             is_service_key=False,
+            metadata_={},
             workspace_id=uuid.uuid4(),
             scopes=KeyScopeSet.unscoped(is_service_key=False),
         ), False

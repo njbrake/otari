@@ -11,8 +11,8 @@ import {
   TablePagination,
 } from "@/design-system/data/TablePagination"
 import { ErrorBanner } from "@/design-system/feedback/ErrorBanner"
-import { InfoBanner } from "@/design-system/feedback/InfoBanner"
 import { Field } from "@/design-system/forms/Field"
+import { Section } from "@/design-system/layout/Section"
 import { TableScrollFrame } from "@/design-system/layout/TableScrollFrame"
 import {
   useBlockEmail,
@@ -20,6 +20,7 @@ import {
   useUnblockEmail,
 } from "@/shared/api/deployment"
 import { formatRelative } from "@/shared/helpers/format"
+import { useToast } from "@/shared/hooks/useToast"
 
 // The addresses and domains that may not hold an account here. The server is
 // the whole enforcement: it refuses signup, adding, inviting and every sign-in
@@ -28,11 +29,10 @@ import { formatRelative } from "@/shared/helpers/format"
 
 function blockedSummary(created: BlockedEmailCreated): string {
   const count = created.blocked_account_count
-  if (count === 0)
-    return `Blocked ${created.pattern}. No existing account matched.`
-  const accounts =
-    count === 1 ? "1 existing account" : `${count} existing accounts`
-  return `Blocked ${created.pattern}. ${accounts} can no longer sign in or use their API keys, and their sessions were ended.`
+  if (count === 0) return "No existing account matched"
+  return count === 1
+    ? "1 existing account signed out"
+    : `${count} existing accounts signed out`
 }
 
 export function BlockedEmailsSection() {
@@ -43,7 +43,7 @@ export function BlockedEmailsSection() {
   const unblock = useUnblockEmail()
   const [value, setValue] = useState("")
   const [reason, setReason] = useState("")
-  const [lastBlocked, setLastBlocked] = useState<BlockedEmailCreated>()
+  const toast = useToast()
 
   const rows = entries.data?.data ?? []
   // Clamped to the refreshed total, so a page emptied by an unblock, here or by another operator, is left for
@@ -61,7 +61,12 @@ export function BlockedEmailsSection() {
       { value: entry, reason: reason.trim() || null },
       {
         onSuccess: (created) => {
-          setLastBlocked(created)
+          toast.show({
+            title: `Blocked ${created.pattern}`,
+            description: blockedSummary(created),
+            actionLabel: "Undo",
+            onAction: () => unblock.mutate(created.id),
+          })
           setValue("")
           setReason("")
         },
@@ -110,12 +115,7 @@ export function BlockedEmailsSection() {
             label={`Unblock ${entry.pattern}`}
             confirmLabel="Unblock"
             isPending={unblock.isPending}
-            onConfirm={() =>
-              unblock.mutate(entry.id, {
-                // The banner describes a block that no longer stands.
-                onSuccess: () => setLastBlocked(undefined),
-              })
-            }
+            onConfirm={() => unblock.mutate(entry.id)}
           />
         </RowActionRow>
       ),
@@ -123,10 +123,7 @@ export function BlockedEmailsSection() {
   ]
 
   return (
-    <section
-      aria-labelledby="blocked-emails-heading"
-      className="mt-10 flex flex-col gap-3"
-    >
+    <Section aria-labelledby="blocked-emails-heading">
       <div className="flex flex-col gap-1">
         <h2 id="blocked-emails-heading" className="text-title">
           Blocked emails
@@ -142,9 +139,6 @@ export function BlockedEmailsSection() {
       </div>
 
       <ErrorBanner error={entries.error ?? block.error ?? unblock.error} />
-      {lastBlocked ? (
-        <InfoBanner>{blockedSummary(lastBlocked)}</InfoBanner>
-      ) : null}
 
       <form
         className="flex flex-col gap-3 md:flex-row md:items-start"
@@ -153,7 +147,7 @@ export function BlockedEmailsSection() {
           submit()
         }}
       >
-        <div className="md:w-80">
+        <div className="min-w-0 md:w-80">
           <Field
             label="Address or domain"
             value={value}
@@ -161,7 +155,7 @@ export function BlockedEmailsSection() {
             placeholder="spam.example or person@example.com"
           />
         </div>
-        <div className="md:w-80">
+        <div className="min-w-0 md:w-80">
           <Field
             label="Reason (optional)"
             value={reason}
@@ -204,6 +198,6 @@ export function BlockedEmailsSection() {
         isFetching={entries.isFetching}
         label="entries"
       />
-    </section>
+    </Section>
   )
 }

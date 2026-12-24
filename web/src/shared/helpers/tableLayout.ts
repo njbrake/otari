@@ -74,14 +74,18 @@ export function withoutDefaultWidths(
  *
  * Anything it cannot use is dropped rather than refused: a column this build no
  * longer has, a width that is not a number, a hidden column that may not be
- * hidden. A document of another version, or none, is the default layout.
+ * hidden. A document of another version, or none, is the default layout, which
+ * hides `defaultHidden`.
  */
 export function readTableLayout(
   value: unknown,
   columns: readonly TableLayoutColumn[],
+  defaultHidden: readonly string[] = [],
 ): TableLayout {
   if (!isRecord(value) || value.version !== TABLE_LAYOUT_VERSION) {
-    return DEFAULT_TABLE_LAYOUT
+    return defaultHidden.length > 0
+      ? { widths: {}, hidden: [...defaultHidden] }
+      : DEFAULT_TABLE_LAYOUT
   }
   const widths = isRecord(value.widths)
     ? sanitizeWidths(value.widths, columns)
@@ -107,5 +111,10 @@ export function tableLayoutDocument(layout: TableLayout) {
 }
 
 /** Whether a layout differs from the default one. */
-export const isCustomLayout = (layout: TableLayout) =>
-  layout.hidden.length > 0 || Object.keys(layout.widths).length > 0
+export const isCustomLayout = (
+  layout: TableLayout,
+  defaultHidden: readonly string[] = [],
+) =>
+  layout.hidden.length !== defaultHidden.length ||
+  layout.hidden.some((id) => !defaultHidden.includes(id)) ||
+  Object.keys(layout.widths).length > 0

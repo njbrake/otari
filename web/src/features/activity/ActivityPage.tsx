@@ -21,6 +21,7 @@ import { InfoBanner } from "@/design-system/feedback/InfoBanner"
 import { PageLoading } from "@/design-system/feedback/PageLoading"
 import { useIsMobile } from "@/design-system/hooks/useIsMobile"
 import { PageIntro } from "@/design-system/layout/PageIntro"
+import { Section } from "@/design-system/layout/Section"
 import { TableScrollFrame } from "@/design-system/layout/TableScrollFrame"
 import {
   type PricingUnit,
@@ -39,9 +40,11 @@ import {
   laidOutColumns,
   useObserveTableLayout,
 } from "@/features/observe/observeTableLayout"
+import { rememberRange } from "@/features/observe/rememberedRange"
 import { useObserveScope } from "@/features/observe/useObserveScope"
 import { useViewWorkspace } from "@/features/observe/viewWorkspace"
 import { useMemberAttributionLabels } from "@/features/organization/attribution"
+import { useShowUserColumn } from "@/features/users/teamUsers"
 import { userDisplay } from "@/features/users/userDisplay"
 import { useSetPricing } from "@/shared/api/pricing"
 import {
@@ -276,50 +279,25 @@ function ActivityPageContent({
       : best,
   )
 
-  // Snapshot the window so a rolling preset does not recompute "now" every render
-  // (which would churn the query key). Re-anchored when the range selection changes,
-  // and by re-picking the active preset (see `pickPreset`).
-  //
-  // Both re-anchor effects skip their first run. The `useState` initializers have
-  // already snapshotted the window, so re-anchoring on mount only moves `start` by
-  // the milliseconds since, which changes `filters`, which trips the page reset
-  // below: a bookmarked or shared `?page=3` URL would silently open on page 1.
-  const selectionKey = `${range}|${startParam}|${endParam}`
-  // One clock reading shared by both initial windows. Taken separately they differ
-  // by the milliseconds between the two lines, and since `extentWin` is read second
-  // its rolling start is the later one, which made the strict `<` in
-  // `winOutsideExtent` true on an ordinary load: the page then framed the window
-  // rather than the preset, so no preset was highlighted and a 24h extent bucketed
-  // by day instead of by hour. Whether that happened came down to machine load.
+  // Keep the URL target and its window in the same render. A delayed window
+  // otherwise looks like a second filter change and closes a linked request.
+  const selectionKey = JSON.stringify([range, startParam, endParam])
+  const [selection, setSelection] = useState({ selectionKey, range })
   const [mountClock] = useState(Date.now)
   const [win, setWin] = useState(() =>
     resolveWindow(range, startParam, endParam, mountClock),
   )
-  // The preset extent (ignoring any brushed bounds) that the timeline histogram
-  // spans. Snapshotted like `win`, re-anchored when the preset changes: a brushed
-  // sub-window must leave the extent alone, or zooming in would drag the frame
-  // (and refetch the histogram) along with it.
   const [extentWin, setExtentWin] = useState(() =>
     resolveExtentWindow(range, mountClock),
   )
-  // Both re-anchors share one effect so they also share one clock reading. As two
-  // effects they ran in declaration order on a range change, leaving the list
-  // window a millisecond behind the extent containing it, which is the same drift
-  // described above. The guards are per-window and unchanged: `win` re-anchors for
-  // any selection change, `extentWin` only when the preset itself moves.
-  const prevSelectionKey = useRef(selectionKey)
-  const prevRange = useRef(range)
-  useEffect(() => {
+  if (selection.selectionKey !== selectionKey) {
     const clock = Date.now()
-    if (prevSelectionKey.current !== selectionKey) {
-      prevSelectionKey.current = selectionKey
-      setWin(resolveWindow(range, startParam, endParam, clock))
-    }
-    if (prevRange.current !== range) {
-      prevRange.current = range
+    setSelection({ selectionKey, range })
+    setWin(resolveWindow(range, startParam, endParam, clock))
+    // Brushing changes the list but keeps the histogram's preset extent.
+    if (selection.range !== range)
       setExtentWin(resolveExtentWindow(range, clock))
-    }
-  }, [selectionKey, range, startParam, endParam])
+  }
 
   // An unrecognized `range` resolves to the default window (see `resolveWindow`),
   // so the URL has to be corrected to say what the page is actually showing. The
@@ -456,12 +434,16 @@ function ActivityPageContent({
   // so a shared URL keeps its page. A live re-anchor of the window changes the
   // set too, on a first page with nothing open, so it navigates nowhere.
   const filtersKey = JSON.stringify(filters)
+  const previousRequest = useRef(requestId)
   const prevFiltersKey = useRef(filtersKey)
   useEffect(() => {
     if (prevFiltersKey.current !== filtersKey) {
       prevFiltersKey.current = filtersKey
-      if (page !== 0 || requestId !== "") url.patch({ page: 0, request: "" })
+      const linked = requestId && requestId !== previousRequest.current
+      if (page !== 0 || (requestId !== "" && !linked))
+        url.patch({ page: 0, request: linked ? requestId : "" })
     }
+    previousRequest.current = requestId
   }, [filtersKey, url, page, requestId])
 
   // How many rows the phone has loaded, and which groups the desk lists and
@@ -535,11 +517,6 @@ function ActivityPageContent({
     refetchInterval: liveRefetch,
   })
 
-  // Which usage surface this caller reads, and with it the two things on this
-  // page that stay the deployment operator's: the in-flight strip and the
-  // per-row "price this model" button. The log and its aggregates are
-  // organization-scoped for everyone else (otari#837), so the page is theirs;
-  // these two are not.
   const scope = useUsageScope()
 
   // Requests in progress, read unfiltered: the endpoint has no filters, because a
@@ -635,6 +612,9 @@ function ActivityPageContent({
     contextFilters,
     extentBucket,
     NO_BREAKDOWNS,
+    true,
+    "caller",
+    { includeSeries: true },
   )
   // What the rows add up to over every page, for the strip above the table.
   // The summary reads an omitted start as the last 30 days, so under "All" the
@@ -704,6 +684,20 @@ function ActivityPageContent({
   // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on the rows' ids, not the array each render builds
   const groupedRows = useMemo(() => previewRows, [previewRowsKey])
   const pageRows = isGrouped ? groupedRows : (usage.data ?? [])
+  // Scoped by the selection rather than the instants it resolves to, which live
+  // mode moves.
+  const showUser = useShowUserColumn(
+    pageRows.map((one) => one.user_id),
+    {
+      scope: JSON.stringify({
+        ...filters,
+        start_date: undefined,
+        end_date: undefined,
+        selectionKey,
+      }),
+      isPlaceholder: usage.isPlaceholderData,
+    },
+  )
 
   // What the live control may report. A failed poll leaves the list unknown, not
   // unchanged: TanStack keeps the last successful payload, so without the
@@ -940,7 +934,8 @@ function ActivityPageContent({
 
   // A rolling preset clears any explicit bounds; a timeline selection sets them
   // (the preset key is left as-is, since it still names the extent).
-  const pickPreset = (preset: RangePreset) => {
+  // Restoring the full extent is not a choice of window, so it remembers nothing.
+  const applyPreset = (preset: RangePreset) => {
     // Re-picking the preset that is already active is the explicit "re-anchor to
     // now" gesture. It leaves the URL untouched, so the effect that snapshots the
     // window never fires; do it here instead. (Going *to* a different preset, or
@@ -955,6 +950,31 @@ function ActivityPageContent({
       return
     }
     url.patch({ range: preset.key, start_date: "", end_date: "" })
+  }
+  const pickPreset = (preset: RangePreset) => {
+    rememberRange(preset.key)
+    applyPreset(preset)
+  }
+  // The restored range stays in the URL even when it is the default: a bare URL
+  // reopens on the remembered range, not the one on screen.
+  const restoreExtent = (preset: RangePreset) => {
+    if (preset.key === range && !startParam && !endParam) {
+      applyPreset(preset)
+      return
+    }
+    navigate({
+      to: ".",
+      search: (prev) => {
+        const next: DashboardSearch = {
+          ...(prev as DashboardSearch),
+          range: preset.key,
+        }
+        delete next.start_date
+        delete next.end_date
+        return next
+      },
+      replace: true,
+    })
   }
   const pickCustom = (startIso: string, endIso: string) =>
     url.patch({ start_date: startIso, end_date: endIso })
@@ -1138,7 +1158,7 @@ function ActivityPageContent({
   // On a desk the person's own layout: their widths, without the columns they
   // hid. The phone's cards keep every field, since nothing there can bring a
   // hidden one back.
-  const layout = useObserveTableLayout("requests")
+  const layout = useObserveTableLayout("requests", showUser)
   const shownColumns = useMemo(
     () =>
       isMobile ? columns : laidOutColumns("requests", columns, layout.hidden),
@@ -1151,7 +1171,7 @@ function ActivityPageContent({
   // Who sent a row, as the phone's second line names them: the person, or the
   // key where the list is the reader's own.
   const senderOf = (entry: UsageEntry) =>
-    filtersUsers && entry.user_id !== null
+    filtersUsers && showUser && entry.user_id !== null
       ? userDisplay(entry.user_id, entry.user_alias, memberLabels).label
       : apiKeyLabel(entry)
   // Picking a grouping while a column sort holds returns the log to newest
@@ -1277,7 +1297,7 @@ function ActivityPageContent({
             onPreset={pickPreset}
             onSelectRange={pickCustom}
             onSelectFull={() =>
-              extentPreset ? pickPreset(extentPreset) : undefined
+              extentPreset ? restoreExtent(extentPreset) : undefined
             }
             series={timelineSeries}
             bucket={extentBucket}
@@ -1295,7 +1315,7 @@ function ActivityPageContent({
           isPinned={isMobile}
         />
 
-        <div className="flex flex-col gap-3">
+        <Section>
           {requestMissing ? (
             <div className="flex flex-wrap items-center gap-3">
               <InfoBanner>
@@ -1427,7 +1447,7 @@ function ActivityPageContent({
               />
             </>
           )}
-        </div>
+        </Section>
       </div>
 
       {openEntry ? (

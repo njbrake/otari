@@ -10,7 +10,10 @@ import { DataTable, type DataTableColumn } from "@/design-system/data/DataTable"
 import { ErrorBanner } from "@/design-system/feedback/ErrorBanner"
 import { FormDialog } from "@/design-system/feedback/FormDialog"
 import { Dot } from "@/design-system/indicators/Dot"
-import { SettingsGroup } from "@/design-system/layout/SettingsGroup"
+import {
+  SettingsBlock,
+  SettingsGroup,
+} from "@/design-system/layout/SettingsGroup"
 import { AccessChooser } from "@/features/tools/AccessChooser"
 import {
   type AccessMode,
@@ -26,6 +29,7 @@ import {
   useOrganizationMcpServerWorkspaces,
   useSetOrganizationMcpServerLimit,
 } from "@/shared/api/organizationMcpServers"
+import { useToast } from "@/shared/hooks/useToast"
 
 /** The organization's limit in a workspace, in words. */
 function limitLabel(tools: readonly string[] | null): string {
@@ -127,6 +131,8 @@ export function OrganizationMcpServerWorkspaces({
 }) {
   const query = useOrganizationMcpServerWorkspaces(server.id)
   const lift = useLiftOrganizationMcpServerLimit()
+  const restore = useSetOrganizationMcpServerLimit()
+  const toast = useToast()
   const [editing, setEditing] = useState<OrganizationMcpServerWorkspace>()
   // Bumped on each open and used as the dialog's key, so a draft never
   // survives into the next one.
@@ -137,6 +143,7 @@ export function OrganizationMcpServerWorkspaces({
     // Resetting a pending lift would forget it is in flight, and release the
     // hold on its row while its DELETE could still land after a new limit.
     if (!lift.isPending) lift.reset()
+    if (!restore.isPending) restore.reset()
     setOpenCount((count) => count + 1)
     setEditing(row)
   }
@@ -182,10 +189,13 @@ export function OrganizationMcpServerWorkspaces({
       id: "actions",
       header: "",
       cell: (row) => {
-        // A limit drafted while its lift is in flight would start from the
-        // limit being lifted, and could land before or after it.
+        // A limit drafted while its lift, or the Undo of one, is in flight
+        // would start from a stale limit and could land before or after it.
         const isLifting =
-          lift.isPending && lift.variables?.workspaceId === row.workspace_id
+          (lift.isPending &&
+            lift.variables?.workspaceId === row.workspace_id) ||
+          (restore.isPending &&
+            restore.variables?.workspaceId === row.workspace_id)
         return (
           <RowActionRow>
             <RowAction
@@ -200,13 +210,32 @@ export function OrganizationMcpServerWorkspaces({
                 icon={FiRotateCcw}
                 label="Lift limit"
                 ariaLabel={`Lift the limit for ${row.name}`}
-                isDisabled={lift.isPending}
-                onPress={() =>
-                  lift.mutate({
-                    serverId: server.id,
-                    workspaceId: row.workspace_id,
-                  })
-                }
+                isDisabled={lift.isPending || restore.isPending}
+                onPress={() => {
+                  const { name, workspace_id, organization_tools } = row
+                  if (organization_tools === null) return
+                  // The call's own promise, which still settles after the page
+                  // is left, where a per-call `onSuccess` would not run.
+                  lift
+                    .mutateAsync({
+                      serverId: server.id,
+                      workspaceId: workspace_id,
+                    })
+                    .then(() =>
+                      toast.show({
+                        title: "Limit lifted",
+                        description: name,
+                        actionLabel: "Undo",
+                        onAction: () =>
+                          restore.mutate({
+                            serverId: server.id,
+                            workspaceId: workspace_id,
+                            tools: organization_tools,
+                          }),
+                      }),
+                    )
+                    .catch(() => {})
+                }}
               />
             )}
           </RowActionRow>
@@ -221,7 +250,11 @@ export function OrganizationMcpServerWorkspaces({
       count={query.data ? rows.length : undefined}
       description="Each workspace reaches this server unless a limit here or its own admins say otherwise. A limit is the most its keys and members reach; its admins can narrow it, never widen it."
     >
-      <ErrorBanner error={query.error ?? lift.error} />
+      {query.error || lift.error || restore.error ? (
+        <SettingsBlock>
+          <ErrorBanner error={query.error ?? lift.error ?? restore.error} />
+        </SettingsBlock>
+      ) : null}
       {/* A table that was never read is not an empty one; a failed reread keeps the rows it had. */}
       {query.isError && !query.data ? null : (
         <DataTable

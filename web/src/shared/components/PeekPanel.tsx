@@ -230,9 +230,10 @@ export function PeekPanel({
       tabIndex={-1}
       // Over the page inside `<main>`, so a swipe here is not the drawer's.
       data-owns-swipe
+      data-side-panel
       style={{ "--peek-width": `${shownWidth}px` } as React.CSSProperties}
       // No left rule on a phone, where the panel is the screen's full width.
-      className={`fixed top-0 right-0 bottom-0 z-30 flex w-full max-md:z-50 max-md:pb-[env(safe-area-inset-bottom)] md:top-14 flex-col border-border-strong bg-surface md:border-l outline-none transition-transform duration-250 ease-out-fluid motion-reduce:transition-none md:w-(--peek-width) ${
+      className={`otari-panel fixed top-0 right-0 bottom-0 z-30 flex w-full max-md:z-50 max-md:pb-[env(safe-area-inset-bottom)] md:top-14 flex-col border-border-strong bg-surface md:border-l outline-none transition-transform duration-250 ease-out-fluid motion-reduce:transition-none md:w-(--peek-width) ${
         entered && !leaving ? "translate-x-0" : "translate-x-full"
       }`}
     >

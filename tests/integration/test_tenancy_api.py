@@ -10,6 +10,7 @@ platform enforced survived the port.
 
 import uuid
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -29,12 +30,15 @@ from gateway.models.tenancy import (
     Workspace,
     WorkspaceMember,
 )
+from gateway.services.password_service import hash_password
 from gateway.services.secret_box import generate_secret_key
 from gateway.services.tenancy.provisioning_service import (
     BOOTSTRAP_IDENTITY_KEY,
     DEFAULT_ORGANIZATION_NAME,
     DEFAULT_WORKSPACE_NAME,
 )
+
+PASSWORD = "a-real-password"  # pragma: allowlist secret
 
 
 def _context(client: TestClient, headers: dict[str, str]) -> dict[str, Any]:
@@ -355,12 +359,12 @@ def test_the_membership_list_names_the_organizations_the_caller_is_in(
     assert by_id[active]["is_active_organization"] is True
 
 
-def test_the_membership_list_omits_an_organization_the_caller_is_only_invited_to(
+def test_the_membership_list_omits_an_organization_the_caller_was_removed_from(
     client: TestClient,
     master_key_header: dict[str, str],
     db_session_factory: Callable[[], Session],
 ) -> None:
-    """An invited or suspended membership is not a destination, so it is not offered."""
+    """A suspended membership is not a destination, so it is not offered."""
     # First, so the deployment provisions its own tenancy before a second
     # organization exists: ``_refuse_to_shadow_existing_tenancy`` refuses to
     # provision beside organizations it did not create.
@@ -375,7 +379,7 @@ def test_the_membership_list_omits_an_organization_the_caller_is_only_invited_to
                 organization_id=elsewhere_id,
                 user_id=uuid.UUID(marker.value),
                 role="member",
-                status="invited",
+                status="suspended",
             )
         )
         session.commit()
@@ -619,6 +623,18 @@ def test_a_workspace_assignment_revives_a_suspended_membership(
     member_id = next(row["organization_member_id"] for row in roster["data"] if row["email"] == "ada@example.com")
     client.delete(f"{API_ROOT}/organizations/me/members/{member_id}", headers=master_key_header)
 
+    session = db_session_factory()
+    try:
+        identity = session.get(User, user_id)
+        assert identity is not None
+        identity.hashed_password = hash_password(PASSWORD)
+        identity.email_verified_at = datetime.now(UTC)
+        session.commit()
+    finally:
+        session.close()
+    signed_in = client.post(f"{API_ROOT}/auth/session", json={"email": "ada@example.com", "password": PASSWORD})
+    assert signed_in.status_code == 200, signed_in.text
+
     invited = _invite(
         client,
         master_key_header,
@@ -681,35 +697,38 @@ def test_the_last_workspace_cannot_be_deleted(client: TestClient, master_key_hea
     assert client.get(f"{API_ROOT}/workspaces", headers=master_key_header).json()["count"] == 1
 
 
-def test_a_member_cannot_be_parked_in_a_status_by_patch(
+@pytest.mark.parametrize("status", ["active", "suspended", "invited"])
+def test_a_members_status_cannot_be_set_by_patch(
     client: TestClient,
     master_key_header: dict[str, str],
     seed_member: SeedMember,
+    status: str,
 ) -> None:
-    """``invited`` is a real stored status, but ``PATCH`` is not how it is produced.
+    """A status is the result of an act, so no request carries one as a field.
 
-    The invitation flow (``POST /me/member-invitations``) is the one producer,
-    and accepting is the one exit; a ``PATCH`` that could set it directly would
-    let an admin park a member in that state with no invitation behind it to
-    accept, which is a state with no way to leave.
+    Refused rather than ignored: a caller still naming a status is told, where a
+    request that dropped the field quietly would answer 200 and change nothing.
     """
     seeded = seed_member(email="ada@example.com")
 
     response = client.patch(
         f"{API_ROOT}/organizations/me/members/{seeded.organization_member_id}",
-        json={"status": "invited"},
+        json={"status": status},
         headers=master_key_header,
     )
 
-    assert response.status_code == 422
+    assert response.status_code == 422, response.text
+    listed = client.get(f"{API_ROOT}/organizations/me/members", headers=master_key_header).json()["data"]
+    unchanged = next(row for row in listed if row["email"] == "ada@example.com")
+    assert unchanged["status"] == "active"
 
 
-def test_a_null_role_or_status_leaves_the_membership_alone(
+def test_a_null_role_leaves_the_membership_alone(
     client: TestClient,
     master_key_header: dict[str, str],
     seed_member: SeedMember,
 ) -> None:
-    """Both columns are NOT NULL, and the generated client types both as nullable.
+    """The column is NOT NULL, and the generated client types the field as nullable.
 
     ``exclude_unset`` keeps an explicit null, so before it was filtered out a
     ``{"role": null}`` patch reached the column as an integrity error and
@@ -719,7 +738,7 @@ def test_a_null_role_or_status_leaves_the_membership_alone(
 
     response = client.patch(
         f"{API_ROOT}/organizations/me/members/{seeded.organization_member_id}",
-        json={"role": None, "status": None},
+        json={"role": None},
         headers=master_key_header,
     )
 

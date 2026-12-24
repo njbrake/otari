@@ -10,6 +10,7 @@ import { ErrorBanner } from "@/design-system/feedback/ErrorBanner"
 import { PageLoading } from "@/design-system/feedback/PageLoading"
 import { Chip } from "@/design-system/indicators/Chip"
 import { PageIntro } from "@/design-system/layout/PageIntro"
+import { PageStack } from "@/design-system/layout/PageStack"
 import { useIsOrganizationManager } from "@/features/organization/access"
 import { canManageWorkspace } from "@/features/organization/roles"
 import { McpAvailabilitySelect } from "@/features/tools/McpAvailabilitySelect"
@@ -59,6 +60,7 @@ import {
 } from "@/shared/api/tools"
 import { BackLink } from "@/shared/components/BackLink"
 import { useSelectedWorkspace } from "@/shared/hooks/SelectedWorkspace"
+import { useToast } from "@/shared/hooks/useToast"
 
 /**
  * One stored MCP server. Everyone sees how it signs in (Shared or Personal)
@@ -111,6 +113,7 @@ export function McpServerDetailPage({
   const query = useWorkspaceMcpServer(workspaceId, serverId)
   const update = useUpdateMcpServer()
   const remove = useDeleteWorkspaceMcpServer()
+  const toast = useToast()
   const [isDeleting, setDeleting] = useState(false)
   const [userRuleRequest, setUserRuleRequest] = useState<UserRuleRequest>()
   // Settings is remounted on each opening, so `count` is its key.
@@ -186,7 +189,7 @@ export function McpServerDetailPage({
   const availability = availabilityOf(server)
 
   return (
-    <div className="flex min-w-0 flex-col gap-4">
+    <PageStack>
       {back}
       <McpConnectionNoticeBanner onAddClient={addClient} />
       <PageIntro
@@ -302,7 +305,7 @@ export function McpServerDetailPage({
         <McpOwnAccountNotes own={own} onAddClient={addClient} />
       ) : null}
 
-      <div className="flex flex-col gap-8">
+      <PageStack>
         {canManage && isOrganizations ? (
           <McpWorkspaceServerSettings workspaceId={workspaceId} server={read} />
         ) : null}
@@ -364,7 +367,7 @@ export function McpServerDetailPage({
             ) : null}
           </>
         ) : null}
-      </div>
+      </PageStack>
 
       {canEditDefinition ? (
         <McpServerSettingsDialog
@@ -392,15 +395,17 @@ export function McpServerDetailPage({
         confirmLabel="Delete server"
         isPending={remove.isPending}
         error={remove.error}
-        onConfirm={() =>
+        onConfirm={() => {
+          const { name } = server
           remove.mutate(ids, {
             onSuccess: () => {
               setDeleting(false)
+              toast.show({ title: "Server deleted", description: name })
               void navigate({ to: "/mcp-servers" })
             },
           })
-        }
+        }}
       />
-    </div>
+    </PageStack>
   )
 }

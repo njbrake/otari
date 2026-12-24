@@ -122,8 +122,7 @@ describe("the event catalog", () => {
   it("carries the names a superset build reports under", () => {
     // Pinned as strings, not just as keys: a superset build reports into the
     // analytics workspace otari-ai already reports into, so renaming one here
-    // splits its funnel in two rather than failing anything. The first fourteen
-    // are the platform's own; the two after them are new names.
+    // splits its funnel in two rather than failing anything.
     expect(TELEMETRY_EVENTS).toEqual({
       SIGNUP_STARTED: "Signup Started",
       SIGNUP_SUCCESS: "Signup Success",
@@ -141,6 +140,7 @@ describe("the event catalog", () => {
       USE_MODEL_CLICKED: "Use This Model Clicked",
       SESSION_OPENED: "Session Opened",
       CREATE_API_KEY_OPENED: "Create API Key Opened",
+      PROVIDER_FILTERS_SAVED: "Provider Filters Saved",
       CHECKOUT_CANCELLED: "Checkout Cancelled",
     })
   })
@@ -156,9 +156,7 @@ describe("the event catalog", () => {
 function baseSources(directory: string): { path: string; source: string }[] {
   const found: { path: string; source: string }[] = []
   for (const entry of readdirSync(directory, { withFileTypes: true })) {
-    // `architecture.test.ts` plants and deletes files in these while this runs,
-    // and Vitest runs the two together, so reading one is a race.
-    if (entry.name === "__boundary_probe__" || entry.name === "tests") {
+    if (entry.name === "tests") {
       continue
     }
     const path = join(directory, entry.name)

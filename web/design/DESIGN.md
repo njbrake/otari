@@ -58,7 +58,7 @@ for a component, not for those.
 | Module | Exports you will reach for |
 | --- | --- |
 | `@heroui/react` | `Button`, `Select`, `Tooltip`, `Spinner`, and the rest of HeroUI v3 |
-| `layout/Section` · `/PageIntro` · `/SettingsGroup` · `/SettingRow` · `/Toolbar` · `/TableScrollFrame` · `/InlineList` | one component each, named for its file |
+| `layout/PageStack` · `/PageIntro` · `/Section` · `/Collection` · `/SettingsGroup` · `/SettingRow` · `/Toolbar` · `/TableScrollFrame` · `/InlineList` | one component each, named for its file |
 | `metrics/KpiStrip` · `/KpiCell` · `/Meter` · `/ProgressBar` | one each |
 | `metrics/SpendMeter` | `SpendMeter`, `spendState`, and the `SpendState` type |
 | `metrics/SeverityMark` | `SeverityMark`, and the `Severity` type |
@@ -66,6 +66,8 @@ for a component, not for those.
 | `metrics/charts` | `TrendChart`, `Sparkline`, `ChartLegend`, and the `SeriesDef` / `StackedPoint` types |
 | `feedback/ErrorBanner` · `/InfoBanner` · `/EmptyState` · `/EmptyMessage` · `/PageLoading` · `/PageError` · `/ConfirmDialog` · `/FormDialog` · `/ErrorBoundary` · `/Skeleton` · `/LoadingBar` · `/errorMessage` | one each |
 | `feedback/Dialog` | `Dialog`, `DialogSection`, and the `DialogSize` / `ScanTone` types |
+| `feedback/Toaster` · `/useToastQueue` | `Toaster` and `TOAST_VISIBLE_LIMIT`; `useToastQueue`, and the `ToastItem` / `ToastInput` types |
+| `feedback/Toast` | `Toast`, the single surface `Toaster` stacks. A page reaches for `useToast` (`shared/hooks`) |
 | `forms/Field` · `/SecretField` · `/TextArea` · `/SearchField` · `/FieldAction` | one component each |
 | `forms/Select` | `Select`, and the `SelectOption` type |
 | `forms/ComboBoxField` | `ComboBoxField`, and the `ComboBoxOption` type |
@@ -149,10 +151,10 @@ Everything else moved, including two things that look like they should not have:
   grouped integer is not.
 
 **The stylesheet is the half the import rule cannot see.** Biome checks imports and does not
-read CSS, so the twenty-one `.otari-*` classes the primitives wear (`otari-dialog` and its
+read CSS, so the `.otari-*` classes the primitives wear (`otari-dialog` and its
 family, `otari-form-dialog` and its family, `otari-table`, `otari-pagination`, `otari-toolbar`,
 `otari-bulk-bar`, `otari-checkbox-box`, the three `otari-detail-*`, `otari-scan-border`,
-`otari-settings`, `otari-bleed`, `otari-focus-ring`) are declared in
+`otari-settings`, `otari-focus-ring`, and the line classes of [lines.md](lines.md)) are declared in
 `src/design-system/design-system.css`, inside the directory, and `src/architecture.test.ts`
 reads that file rather than the application's. A rule deleted or renamed out from under a
 primitive fails by name; a fifth `DialogSize` with no rule to match fails too; and a rule put
@@ -180,8 +182,8 @@ consumer is an API to maintain and a lie about what the product uses, so five
 plausible primitives were declined and are worth naming so the next person does
 not have to re-derive it: a `Spinner` wrapper (HeroUI's is used directly in eight
 places and a wrapper adds nothing), a generic `Alert` (`ErrorBanner` and
-`InfoBanner` already are it), `Stack` (it would fight the `gap-*` on the parent
-rule that responsiveness.md sets), a `Link` (HeroUI's is a full page reload for
+`InfoBanner` already are it), a general `Stack` (it would fight the `gap-*` on the parent
+rule that responsiveness.md sets; `PageStack` is a page's parts and nothing else), a `Link` (HeroUI's is a full page reload for
 an internal route, so a wrapper would be a trap, and the working answer is
 TanStack's), and `Breadcrumbs` (it would have to read the
 router). Ask for one when something needs it.
@@ -198,16 +200,14 @@ How a screen gets its data. A guess there will be wrong:
 - Routing, and adding a rail destination: `web/src/routes/` and the nav registry.
 - Whether to memoize: do not. The React Compiler is enabled.
 
-All four live in [frontend-standards](../../.github/skills/frontend-standards/SKILL.md)
-and [web/AGENTS.md](../AGENTS.md).
-
 ## Topics
 
 | File | Covers |
 | --- | --- |
 | [colors.md](colors.md) | Surfaces, text ramp, borders, the accent's five jobs, status, chart slots |
 | [typography.md](typography.md) | The 12 type roles, the ladder rule, the three families |
-| [layout.md](layout.md) | Bands, the bleed rule, `Section`, `PageIntro`, `SettingsGroup`, `SettingRow`, page recipes |
+| [lines.md](lines.md) | Where every line goes, who draws it, and the check that measures it |
+| [layout.md](layout.md) | `PageStack`, `Section`, `PageIntro`, `SettingsGroup`, `SettingRow`, page recipes |
 | [actions.md](actions.md) | The three button variants, sizes, places, icon-only, the delete confirm dialog and the two-step confirm that is left beside it, and the other action shapes (`RowAction`, `RefreshButton`, `CopyButton`) |
 | [forms.md](forms.md) | `Field`, `SecretField`, `Toggle`, `Checkbox`, selects, validation timing |
 | [data.md](data.md) | `DataTable`, pagination, bulk actions |
@@ -234,15 +234,14 @@ call sites, and reaching for one puts a card back on a flat page.
 
 **Ours live in `shared/components/deprecated/`**, which is what makes this
 mechanical rather than a rule somebody has to remember: the specifier says it at
-the call site, and `deprecated/deprecated.test.ts` fails on a call site that is
-not already in its list, naming what to use instead.
+the call site, and Biome's `noRestrictedImports` rule flags new imports.
 
 | Do not use | Use instead | Still in |
 | --- | --- | --- |
 | `deprecated/StatCard` | `metrics/KpiStrip` + `KpiCell` | **nothing. Dead code** |
 | `deprecated/RowActions` | `actions/RowActionRow` | 1 use, in `PasskeysCard` |
 | `deprecated/SettingsSection` | `layout/SettingsGroup` | **nothing. Dead code** |
-| HeroUI `Card` | `Section`, or a bare band | 6 components |
+| HeroUI `Card` | `Section` | 6 components |
 
 The gate derives **which files** import each one, so a row naming a page that no
 longer reaches for it fails. It does not count usages, so the "one use each"

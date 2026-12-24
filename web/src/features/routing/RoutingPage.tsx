@@ -2,7 +2,6 @@ import { Button } from "@heroui/react"
 import { Link, useNavigate } from "@tanstack/react-router"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { FiEdit2, FiEye, FiTrash2 } from "react-icons/fi"
-
 import { CopyableValue } from "@/design-system/actions/CopyField"
 import { RowAction, RowActionRow } from "@/design-system/actions/RowAction"
 import { DataTable, type DataTableColumn } from "@/design-system/data/DataTable"
@@ -11,6 +10,7 @@ import { EmptyState } from "@/design-system/feedback/EmptyState"
 import { ErrorBanner } from "@/design-system/feedback/ErrorBanner"
 import { DismissChip } from "@/design-system/indicators/DismissChip"
 import { PageIntro } from "@/design-system/layout/PageIntro"
+import { PageStack } from "@/design-system/layout/PageStack"
 import { TableScrollFrame } from "@/design-system/layout/TableScrollFrame"
 import { DocsLink } from "@/design-system/navigation/DocsLink"
 import { FilterSelect } from "@/design-system/navigation/FilterSelect"
@@ -211,7 +211,7 @@ export function RoutingPage() {
     : undefined
 
   return (
-    <div className="flex min-w-0 flex-col gap-6">
+    <PageStack>
       <PageIntro
         title="Routing"
         action={
@@ -235,164 +235,160 @@ export function RoutingPage() {
         }
       />
       <RoutingTabs current="/routing" />
-      <div className="flex flex-col gap-6">
-        {/* The reads only. Every delete on this page reports inside its own
+      {/* The reads only. Every delete on this page reports inside its own
           confirm dialog, which is where the operator is looking. */}
-        <ErrorBanner error={error} />
+      <ErrorBanner error={error} />
 
-        {/* Mounted while closed so the frame plays its exit with the content
+      {/* Mounted while closed so the frame plays its exit with the content
           intact, and keyed on the open counter so the draft is fresh on the way
           in rather than cleared on the way out. See feedback.md. */}
-        <CreatePolicyDialog
-          key={createCount}
-          isOpen={isAdding}
-          startAt={startAt}
-          initialTarget={initialTarget}
-          // The empty state's buttons are gone by the time this closes, since
-          // creating one is what makes the page non-empty. The heading's action
-          // survives.
-          returnFocusRef={createButtonRef}
-          isDeploymentWide={isOperator}
-          workspaceId={writeWorkspaceId}
-          onClose={closeCreate}
-        />
+      <CreatePolicyDialog
+        key={createCount}
+        isOpen={isAdding}
+        startAt={startAt}
+        initialTarget={initialTarget}
+        // The empty state's buttons are gone by the time this closes, since
+        // creating one is what makes the page non-empty. The heading's action
+        // survives.
+        returnFocusRef={createButtonRef}
+        isDeploymentWide={isOperator}
+        workspaceId={writeWorkspaceId}
+        onClose={closeCreate}
+      />
 
-        {rows.length > 0 && keyOptions.length > 2 ? (
-          <div className="otari-toolbar flex flex-wrap items-end gap-3">
-            <FilterSelect
-              label="Sent by key"
-              value={keyFilter}
-              onChange={(next) => url.patch({ key: next })}
-              options={keyOptions}
-            />
-          </div>
-        ) : keyFilter ? (
-          // A link can name a key while the filter has too few to offer, so the
-          // narrowing still says what it is and how to drop it.
-          <div className="otari-toolbar flex flex-wrap items-center gap-2">
-            <DismissChip
-              label="Sent by key"
-              value={
-                keyOptions.find((option) => option.value === keyFilter)
-                  ?.label ?? keyFilter
-              }
-              onDismiss={() => url.patch({ key: "" })}
-              dismissLabel="Show every key"
-            />
-          </div>
-        ) : null}
-
-        {rows.length === 0 && !isListLoading ? (
-          canEdit ? (
-            <EmptyState
-              title="No routing policies yet"
-              description="A policy gives callers one model name with backups behind it, so a provider outage does not become a failed request."
-              actionLabel="Create fallback"
-              onAction={() => openCreate("fallback")}
-              secondaryActionLabel="Other policy types"
-              onSecondaryAction={() => openCreate()}
-            >
-              <p className="max-w-prose text-caption">
-                Tip: the same model on several providers already falls back
-                automatically when callers send its catalog ID.{" "}
-                <Link to="/models" className="text-link hover:underline">
-                  Browse models
-                </Link>{" "}
-                or{" "}
-                <DocsLink
-                  href={docsSourceHref("models.md", "catalog-spellings")}
-                >
-                  read how
-                </DocsLink>
-                .
-              </p>
-            </EmptyState>
-          ) : (
-            <EmptyState title="No routing policies yet">
-              <p className="text-sm text-muted">
-                Policies that apply in your workspaces will be listed here once
-                your organization's admins define them.
-              </p>
-            </EmptyState>
-          )
-        ) : (
-          <TableScrollFrame className="otari-routing-table">
-            <DataTable
-              ariaLabel="Routing policies"
-              mobileLayout="cards"
-              columns={columns}
-              rows={shownRows}
-              getRowKey={rowKeyOf}
-              isLoading={isListLoading || isTrafficSettling}
-              // A few rows hold about the room the empty state or a short list
-              // takes, which a one-line spinner did not.
-              loadingRows={3}
-              emptyContent={
-                keyFilter
-                  ? "This key sent no requests under a policy in the last 30 days."
-                  : "No routing policies yet."
-              }
-            />
-          </TableScrollFrame>
-        )}
-
-        <AutomaticFallbacksSection apiKeyIds={apiKeyIds} />
-
-        <ConfirmDialog
-          isOpen={pendingDelete !== undefined}
-          // Cleared on the way out: a refusal otherwise sits on the mutation and
-          // greets the next row's confirm as if that row had failed.
-          onOpenChange={(open) => {
-            if (open) return
-            setPendingDelete(undefined)
-            deletePolicy.reset()
-            deleteAlias.reset()
-            deleteOrgPolicy.reset()
-            deleteOrgAlias.reset()
-          }}
-          heading={
-            pendingDelete?.kind === "alias" ? "Delete alias" : "Delete policy"
-          }
-          body={
-            pendingDelete
-              ? `${pendingDelete.name} stops resolving. A request that still sends it as its model is refused, so update the callers that name it.`
-              : null
-          }
-          confirmLabel={
-            pendingDelete?.kind === "alias" ? "Delete alias" : "Delete policy"
-          }
-          isPending={pendingDeleteMutation?.isPending ?? false}
-          error={pendingDeleteMutation?.error}
-          onConfirm={() => {
-            if (!pendingDelete) return
-            const onSuccess = () => setPendingDelete(undefined)
-            const rowWorkspace = deleteWorkspaceFor(pendingDelete)
-            if (isOperator) {
-              const deployment = {
-                name: pendingDelete.name,
-                userId: pendingDelete.user_id,
-                workspaceId: rowWorkspace,
-              }
-              if (pendingDelete.kind === "alias")
-                deleteAlias.mutate(deployment, { onSuccess })
-              else deletePolicy.mutate(deployment, { onSuccess })
-              return
+      {rows.length > 0 && keyOptions.length > 2 ? (
+        <div className="otari-toolbar flex flex-wrap items-end gap-3">
+          <FilterSelect
+            label="Sent by key"
+            value={keyFilter}
+            onChange={(next) => url.patch({ key: next })}
+            options={keyOptions}
+          />
+        </div>
+      ) : keyFilter ? (
+        // A link can name a key while the filter has too few to offer, so the
+        // narrowing still says what it is and how to drop it.
+        <div className="otari-toolbar flex flex-wrap items-center gap-2">
+          <DismissChip
+            label="Sent by key"
+            value={
+              keyOptions.find((option) => option.value === keyFilter)?.label ??
+              keyFilter
             }
-            // Unreachable: Delete is rendered behind `canEdit`, which for a
-            // tenant admin already requires a selected workspace, and a stored row
-            // always carries its own.
-            if (rowWorkspace === null) return
-            const scoped = {
+            onDismiss={() => url.patch({ key: "" })}
+            dismissLabel="Show every key"
+          />
+        </div>
+      ) : null}
+
+      {rows.length === 0 && !isListLoading ? (
+        canEdit ? (
+          <EmptyState
+            title="No routing policies yet"
+            description="A policy gives callers one model name with backups behind it, so a provider outage does not become a failed request."
+            actionLabel="Create fallback"
+            onAction={() => openCreate("fallback")}
+            secondaryActionLabel="Other policy types"
+            onSecondaryAction={() => openCreate()}
+          >
+            <p className="max-w-prose text-caption">
+              Tip: the same model on several providers already falls back
+              automatically when callers send its catalog ID.{" "}
+              <Link to="/models" className="text-link hover:underline">
+                Browse models
+              </Link>{" "}
+              or{" "}
+              <DocsLink href={docsSourceHref("models.md", "catalog-spellings")}>
+                read how
+              </DocsLink>
+              .
+            </p>
+          </EmptyState>
+        ) : (
+          <EmptyState title="No routing policies yet">
+            <p className="text-sm text-muted">
+              Policies that apply in your workspaces will be listed here once
+              your organization's admins define them.
+            </p>
+          </EmptyState>
+        )
+      ) : (
+        <TableScrollFrame className="otari-routing-table">
+          <DataTable
+            ariaLabel="Routing policies"
+            mobileLayout="cards"
+            columns={columns}
+            rows={shownRows}
+            getRowKey={rowKeyOf}
+            isLoading={isListLoading || isTrafficSettling}
+            // A few rows hold about the room the empty state or a short list
+            // takes, which a one-line spinner did not.
+            loadingRows={3}
+            emptyContent={
+              keyFilter
+                ? "This key sent no requests under a policy in the last 30 days."
+                : "No routing policies yet."
+            }
+          />
+        </TableScrollFrame>
+      )}
+
+      <AutomaticFallbacksSection apiKeyIds={apiKeyIds} />
+
+      <ConfirmDialog
+        isOpen={pendingDelete !== undefined}
+        // Cleared on the way out: a refusal otherwise sits on the mutation and
+        // greets the next row's confirm as if that row had failed.
+        onOpenChange={(open) => {
+          if (open) return
+          setPendingDelete(undefined)
+          deletePolicy.reset()
+          deleteAlias.reset()
+          deleteOrgPolicy.reset()
+          deleteOrgAlias.reset()
+        }}
+        heading={
+          pendingDelete?.kind === "alias" ? "Delete alias" : "Delete policy"
+        }
+        body={
+          pendingDelete
+            ? `${pendingDelete.name} stops resolving. A request that still sends it as its model is refused, so update the callers that name it.`
+            : null
+        }
+        confirmLabel={
+          pendingDelete?.kind === "alias" ? "Delete alias" : "Delete policy"
+        }
+        isPending={pendingDeleteMutation?.isPending ?? false}
+        error={pendingDeleteMutation?.error}
+        onConfirm={() => {
+          if (!pendingDelete) return
+          const onSuccess = () => setPendingDelete(undefined)
+          const rowWorkspace = deleteWorkspaceFor(pendingDelete)
+          if (isOperator) {
+            const deployment = {
               name: pendingDelete.name,
+              userId: pendingDelete.user_id,
               workspaceId: rowWorkspace,
             }
             if (pendingDelete.kind === "alias")
-              deleteOrgAlias.mutate(scoped, { onSuccess })
-            else deleteOrgPolicy.mutate(scoped, { onSuccess })
-          }}
-        />
-      </div>
-    </div>
+              deleteAlias.mutate(deployment, { onSuccess })
+            else deletePolicy.mutate(deployment, { onSuccess })
+            return
+          }
+          // Unreachable: Delete is rendered behind `canEdit`, which for a
+          // tenant admin already requires a selected workspace, and a stored row
+          // always carries its own.
+          if (rowWorkspace === null) return
+          const scoped = {
+            name: pendingDelete.name,
+            workspaceId: rowWorkspace,
+          }
+          if (pendingDelete.kind === "alias")
+            deleteOrgAlias.mutate(scoped, { onSuccess })
+          else deleteOrgPolicy.mutate(scoped, { onSuccess })
+        }}
+      />
+    </PageStack>
   )
 }
 

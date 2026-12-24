@@ -36,7 +36,6 @@ export function PersonSessions({
   window: SpendWindow
 }) {
   const navigate = useNavigate()
-  const workspace = useTheirWorkspace(person)
   const traces = useTraces(
     {
       workspaceId: "",
@@ -59,6 +58,10 @@ export function PersonSessions({
   )
   const search = { ...sessionsSearchFor(window), user_id: userId }
   const rows = traces.data?.items ?? []
+  const workspace = useTheirWorkspace(person, {
+    ranIn: rows.map((trace) => trace.workspace_id),
+    isComplete: traces.data?.has_more === false,
+  })
   const title = figureLabel("Sessions", window)
 
   return (
@@ -75,7 +78,6 @@ export function PersonSessions({
           All sessions
         </Link>
       }
-      isLast
     >
       <ErrorBanner error={traces.error} />
       <TableScrollFrame className="">

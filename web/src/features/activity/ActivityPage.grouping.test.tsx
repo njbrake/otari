@@ -4,7 +4,13 @@ import userEvent from "@testing-library/user-event"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ActivityPage } from "@/features/activity/ActivityPage"
-import { entry, type FetchCall, mockApi, renderPage } from "@/tests/activity"
+import {
+  entry,
+  type FetchCall,
+  mockApi,
+  renderPage,
+  TEAM,
+} from "@/tests/activity"
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -158,7 +164,7 @@ describe("the request log on a phone", () => {
     const rows = Array.from({ length: 20 }, (_, index) =>
       entry({ id: `r-${index}`, api_key_name: "laptop" }),
     )
-    const { calls } = mockApi({ rows, total: 45 })
+    const { calls } = mockApi({ rows, total: 45, members: TEAM })
     renderRequests()
     const user = userEvent.setup()
 

@@ -14,7 +14,10 @@ import { ConfirmDialog } from "@/design-system/feedback/ConfirmDialog"
 import { ErrorBanner } from "@/design-system/feedback/ErrorBanner"
 import { InfoBanner } from "@/design-system/feedback/InfoBanner"
 import { Checkbox } from "@/design-system/forms/Checkbox"
-import { SettingsGroup } from "@/design-system/layout/SettingsGroup"
+import {
+  SettingsBlock,
+  SettingsGroup,
+} from "@/design-system/layout/SettingsGroup"
 import { FilterSelect } from "@/design-system/navigation/FilterSelect"
 import { SetPriceDialog } from "@/features/models/SetPriceDialog"
 import { useUsageCount, useUsageValueGroups } from "@/shared/api/usage"
@@ -137,7 +140,7 @@ export function ImportedUsageCard() {
 
   return (
     <SettingsGroup title="Imported usage">
-      <div className="flex flex-col gap-4 py-4">
+      <SettingsBlock>
         <p className="max-w-3xl text-caption">
           Usage an import recorded, such as Claude Code or Codex sessions,
           rather than requests this gateway served. It never counts toward a
@@ -223,7 +226,7 @@ export function ImportedUsageCard() {
             </Dropdown.Popover>
           </Dropdown>
         </div>
-      </div>
+      </SettingsBlock>
 
       {dialog === "recost" ? (
         <SetPriceDialog

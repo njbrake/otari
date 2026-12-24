@@ -1,63 +1,20 @@
-"""Firecrawl scrape: ``POST /v2/scrape``, with the key as a Bearer token.
-
-One page per call, as Markdown. Sends the URL and the native options passed,
-with ``formats`` always ``["markdown"]``, since the Markdown is the text. ``None``
-counts as not passed. ``parsers`` is ``[{"type": "pdf", "maxPages": 100}, "image"]``
-unless passed: Firecrawl's own default, ``["pdf", "image"]``, parses every page of
-a PDF at 1 Firecrawl credit each with no ceiling, while the cap still returns
-the text of the first 100 pages. ``parsers`` is marked operator-only, so a host
-that enforces that metadata keeps the ceiling to trusted configuration; the
-library itself forwards whatever its caller passes. Firecrawl has no length cap,
-so ``max_chars``
-cuts the text. Firecrawl renders a page's scripts
-in a browser when the page needs them
-(https://docs.firecrawl.dev/features/scrape: "js-rendered sites").
-
-``final_url`` is ``metadata.url``, where the page was found after redirects, and
-``content_type`` is ``metadata.contentType``. ``title`` is ``metadata.title``, the
-first one when Firecrawl sends a list. ``published`` is ``None``: Firecrawl
-passes on the page's own meta tags, in whatever form the page wrote them, and
-they stay in ``raw``. Firecrawl reports ``creditsUsed``, Firecrawl credits
-rather than money, so it reports no cost.
-
-401, 402 and 429 are tagged by status (``unauthorized``, ``payment_required``,
-``rate_limited``): their bodies are a sentence. Any other status is tagged with
-the body's ``code`` when it carries one, as seen live (``SCRAPE_ALL_ENGINES_FAILED``, a 500,
-for a page Firecrawl could not read, such as a zero-byte file, HTML with an
-empty body or a private address; ``SCRAPE_TIMEOUT``, a 408), else
-``http_error``. The ``error`` sentence, which can quote the URL, is not read.
-``success: false`` inside a 200 is ``FetchedPage.error``, tagged with its
-``code`` (``SCRAPE_DNS_RESOLUTION_ERROR`` for a host that does not resolve), else
-``unsuccessful``. A site's own error page, such as a 404, comes back as that
-page's text, with the site's status in ``metadata.statusCode``; one with an
-empty body is an empty page.
-
-``success`` must be a boolean. A successful answer must hold
-``data.markdown`` as a string and ``data.metadata.url`` as a non-empty string,
-since ``final_url`` is what a caller checks a redirect against; ``metadata.title``
-must be a string or a list of strings and ``metadata.contentType`` a string when
-present. Anything else raises ``unexpected_response``. Unread fields are ignored.
-
-API: https://docs.firecrawl.dev/api-reference/endpoint/scrape. Pricing, read
-2026-11-25, https://docs.firecrawl.dev/billing and https://www.firecrawl.dev/pricing:
-1 Firecrawl credit a page, a site's error page included, and none when
-Firecrawl returns no page; a PDF adds 1 Firecrawl credit per page parsed. A
-Firecrawl credit costs from $0.0006 (Scale, billed yearly) to $0.005 (Hobby's
-extra credits).
+"""Firecrawl's default parsers parse every PDF page at 1 credit each with no ceiling, so the adapter
+defaults to ``maxPages`` 100.
 """
 
+from functools import partial
 from typing import Any
 
 import httpx
 
 from any_fetch._api import AnyFetch
-from any_fetch._errors import ProviderError, safe_tag
+from any_fetch._errors import safe_tag
+from any_fetch._response import read_json_object, unexpected_response
 from any_fetch._types import FetchedPage, FetchError, OptionSpec, ProviderMetadata
 
 DEFAULT_PARSERS: list[Any] = [{"type": "pdf", "maxPages": 100}, "image"]
 """The ``parsers`` sent when none is passed: Firecrawl's own, with a ceiling on the PDF pages parsed and billed."""
 
-# Native options copied into the request as they are.
 _PASSED_THROUGH = (
     "onlyMainContent",
     "includeTags",
@@ -77,8 +34,6 @@ _STATUS_TAGS = {401: "unauthorized", 402: "payment_required", 429: "rate_limited
 
 
 class FirecrawlProvider(AnyFetch):
-    """Firecrawl's Scrape API."""
-
     METADATA = ProviderMetadata(
         name="firecrawl",
         doc_url="https://docs.firecrawl.dev/api-reference/endpoint/scrape",
@@ -187,7 +142,7 @@ class FirecrawlProvider(AnyFetch):
         endpoint = f"{(self._api_base or '').rstrip('/')}/v2/scrape"
         headers = {"Authorization": f"Bearer {self._api_key or ''}"}
         response = await self._http.request("POST", endpoint, json=payload, headers=headers)
-        body = _body(response)
+        body = read_json_object(self.METADATA.name, response, error_tag=_error_tag)
         success = body.get("success")
         if not isinstance(success, bool):
             raise _unexpected(response)
@@ -223,28 +178,15 @@ class FirecrawlProvider(AnyFetch):
         )
 
 
-def _body(response: httpx.Response) -> dict[str, Any]:
-    """Return the JSON object Firecrawl answered with, or raise the error it signaled."""
-    try:
-        body = response.json()
-    except ValueError:
-        body = None
-    status = response.status_code
-    if status >= 400:
-        tag = _STATUS_TAGS.get(status) or (safe_tag(body.get("code")) if isinstance(body, dict) else None)
-        raise ProviderError(FirecrawlProvider.METADATA.name, status, tag or "http_error")
-    if not isinstance(body, dict):
-        raise ProviderError(FirecrawlProvider.METADATA.name, status, "invalid_response")
-    return body
+def _error_tag(status: int, body: dict[str, Any]) -> str | None:
+    return _STATUS_TAGS.get(status) or safe_tag(body.get("code"))
 
 
-def _unexpected(response: httpx.Response) -> ProviderError:
-    """A successful answer that lacks a field the adapter needs, or carries one of the wrong type."""
-    return ProviderError(FirecrawlProvider.METADATA.name, response.status_code, "unexpected_response")
+_unexpected = partial(unexpected_response, FirecrawlProvider.METADATA.name)
 
 
 def _title(title: Any, response: httpx.Response) -> str:
-    """``metadata.title``, which Firecrawl documents as a string or a list of strings: the first, for a list."""
+    """Firecrawl documents ``metadata.title`` as a string or a list of strings."""
     if isinstance(title, str):
         return title
     if not isinstance(title, list) or not all(isinstance(part, str) for part in title):

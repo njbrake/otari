@@ -50,7 +50,6 @@ function input(overrides: Partial<AttentionInput> = {}): AttentionInput {
       failures: "ready",
       keys: "ready",
       providers: "ready",
-      account: "ready",
     },
     ceilings: [],
     subjects: new Map([
@@ -62,7 +61,6 @@ function input(overrides: Partial<AttentionInput> = {}): AttentionInput {
     workspaceNames: new Map([["w1", "Platform"]]),
     targets: new Map(),
     peopleOf: new Map(),
-    account: { sourceName: "The balance" },
     orgDay: { requests: 100, errors: [] },
     days: [{ workspaceId: "w1", requests: 100, errors: [] }],
     refusals: [],
@@ -75,36 +73,6 @@ function input(overrides: Partial<AttentionInput> = {}): AttentionInput {
 
 const texts = (overrides: Partial<AttentionInput>) =>
   attention(input(overrides)).items.map((one) => one.text)
-
-// What an edition that holds the organization's money contributes
-// (`overlayHomeAccount.tsx`). Nothing in this build: these pin how a row it
-// gives is ranked and carried, not what it says.
-const ACCOUNT_ROW = {
-  id: "balance",
-  isUrgent: false,
-  text: "The balance lasts about 6 days at this week’s pace.",
-  action: "Add funds",
-}
-
-describe("type 1, an edition's account row", () => {
-  it("is carried as given, with its own control", () => {
-    const [item] = attention(
-      input({
-        account: { sourceName: "The balance", attention: ACCOUNT_ROW },
-      }),
-    ).items
-    expect(item).toEqual({
-      id: "balance",
-      isUrgent: false,
-      text: "The balance lasts about 6 days at this week’s pace.",
-      action: { label: "", node: "Add funds" },
-    })
-  })
-
-  it("is not there when nothing is contributed", () => {
-    expect(texts({})).toEqual([])
-  })
-})
 
 describe("type 2, a limit reached", () => {
   const reached = (overrides: Partial<OrganizationSpendCeiling> = {}) =>
@@ -480,7 +448,6 @@ describe("order and fold", () => {
   it("puts urgent before warnings, then keeps the table's order", () => {
     const result = attention(
       input({
-        account: { sourceName: "The balance", attention: ACCOUNT_ROW },
         ceilings: [
           ceiling({ id: "near", current_spend: 90 }),
           ceiling({ id: "full", scope_id: "m2", current_spend: 100 }),
@@ -504,7 +471,6 @@ describe("order and fold", () => {
     expect(result.items.map((one) => one.id)).toEqual([
       "full",
       "refused:w1",
-      "balance",
       "failures:w1",
       "near",
     ])
@@ -627,7 +593,6 @@ describe("states", () => {
       "failures",
       "keys",
       "providers",
-      "account",
     ]
     for (const source of sources) {
       const states = {
@@ -636,7 +601,6 @@ describe("states", () => {
         failures: "ready",
         keys: "ready",
         providers: "ready",
-        account: "ready",
         [source]: "loading",
       } as AttentionInput["states"]
       const result = attention(input({ states }))
@@ -655,7 +619,6 @@ describe("states", () => {
           failures: "ready",
           keys: "ready",
           providers: "ready",
-          account: "ready",
         },
       }),
     )
@@ -674,7 +637,6 @@ describe("states", () => {
           failures: "ready",
           keys: "ready",
           providers: "ready",
-          account: "failed",
         },
         ceilings: [ceiling({ current_spend: 100 })],
       }),
@@ -682,7 +644,6 @@ describe("states", () => {
     expect(result.items).toHaveLength(1)
     expect(result.notChecked).toEqual([
       "Refusals could not be checked, so this list may be incomplete.",
-      "The balance could not be checked, so this list may be incomplete.",
     ])
   })
 })
@@ -694,21 +655,6 @@ describe("nothing qualifies", () => {
       detail:
         "No limit is past 80%, nothing was refused in the last 24 hours, and no key in use expires within 7 days.",
     })
-  })
-
-  it("adds the clause an edition contributes", () => {
-    expect(
-      attention(
-        input({
-          account: {
-            sourceName: "The balance",
-            quietClause: "the balance tops up on its own",
-          },
-        }),
-      ).quiet?.detail,
-    ).toBe(
-      "No limit is past 80%, nothing was refused in the last 24 hours, no key in use expires within 7 days, and the balance tops up on its own.",
-    )
   })
 })
 

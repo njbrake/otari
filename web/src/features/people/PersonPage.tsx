@@ -1,16 +1,24 @@
 import { Link } from "@tanstack/react-router"
-import { useState } from "react"
 import { Button } from "@/design-system/actions/Button"
 import { EmptyState } from "@/design-system/feedback/EmptyState"
 import { ErrorBanner } from "@/design-system/feedback/ErrorBanner"
 import { PageLoading } from "@/design-system/feedback/PageLoading"
-import { Chip } from "@/design-system/indicators/Chip"
 import { PageIntro } from "@/design-system/layout/PageIntro"
 import { KpiCell } from "@/design-system/metrics/KpiCell"
 import { KpiStrip } from "@/design-system/metrics/KpiStrip"
 import { MemberAvatar } from "@/features/account/avatar/MemberAvatar"
-import { membershipLabel } from "@/features/organization/roles"
-import { ChangeRoleDialog } from "@/features/people/ChangeRoleDialog"
+import {
+  canManageWorkspace,
+  isManagementRole,
+  membershipLabel,
+} from "@/features/organization/roles"
+import {
+  INHERITED_ACCESS,
+  isInheritedMember,
+  organizationManagerLabel,
+  orgRoleNote,
+  workspaceRoleOf,
+} from "@/features/people/addPeople"
 import { PersonBreakdown } from "@/features/people/PersonBreakdown"
 import { PersonBudget } from "@/features/people/PersonBudget"
 import { PersonSessions } from "@/features/people/PersonSessions"
@@ -30,15 +38,14 @@ import {
 import { RemovePersonDialog } from "@/features/people/RemovePersonDialog"
 import { usePeople } from "@/features/people/usePeople"
 import { usePersonSpend } from "@/features/people/usePersonSpend"
+import { useWorkspaceAction } from "@/features/people/useWorkspaceAction"
+import { WorkspaceRoleSelect } from "@/features/people/WorkspaceRoleSelect"
 import { figureLabel, windowOf, windowWords } from "@/features/spend/period"
 import { SpendPeriodPicker } from "@/features/spend/SpendPeriodPicker"
 import { usePageClock } from "@/features/spend/usePageClock"
 import { sortFromUrl, sortToUrl } from "@/features/usage/breakdownSort"
 import { useKeys } from "@/shared/api/apiKeys"
-import {
-  useOrganizationContext,
-  useOrganizationMembers,
-} from "@/shared/api/organizations"
+import { useOrganizationContext } from "@/shared/api/organizations"
 import { BackLink } from "@/shared/components/BackLink"
 import {
   formatNumber,
@@ -47,6 +54,7 @@ import {
   formatUsd,
 } from "@/shared/helpers/format"
 import { useUrlState } from "@/shared/helpers/urlState"
+import { useSelectedWorkspace } from "@/shared/hooks/SelectedWorkspace"
 import { useSurfaces } from "@/shared/hooks/useDeployment"
 
 /** "In the last 7 days", for a line that opens with it. */
@@ -77,11 +85,12 @@ export function PersonPage({ personId }: { personId: string }) {
   const window = windowOf(period, now)
   const people = usePeople(window, now, { personId })
   const context = useOrganizationContext().data
-  const members = useOrganizationMembers().data ?? []
+  const { selected } = useSelectedWorkspace()
   // The list `usePeople` counts from, for when a key was last used.
   const keys = useKeys()
-  const [isRemoveOpen, setRemoveOpen] = useState(false)
-  const [isRoleOpen, setRoleOpen] = useState(false)
+  const [isRemoveOpen, openRemove, closeRemove] = useWorkspaceAction<true>(
+    selected?.workspace_id,
+  )
   const person = people.rows.find((row) => row.id === personId)
   const userId = person && !person.isOutsideView ? person.userId : undefined
   const sort = sortFromUrl(get("sort"), get("order"))
@@ -106,14 +115,28 @@ export function PersonPage({ personId }: { personId: string }) {
     )
   }
 
-  const actions = personActions({ member: person.member, context, members })
-  const canChangeRole =
-    actions.changeRole !== undefined && !actions.changeRole.blocked
-  const canRemove = actions.remove !== undefined && !actions.remove.blocked
-  // Usage and sessions reach a member or viewer for their own workspaces only.
+  // The row actions of the workspace selected in the rail, as People offers them.
+  const actions = personActions({
+    member: person.member,
+    workspaceId: selected?.workspace_id,
+    canManageWorkspace: canManageWorkspace(context, selected?.role),
+    callerMemberId: context?.organization_member_id,
+  })
+  const workspaceRole = selected
+    ? workspaceRoleOf(person.member, selected.workspace_id)
+    : undefined
+  const viewerLimit = orgRoleNote(person.role, workspaceRole)
+  const managedUsageOnly =
+    !person.isOutsideView &&
+    !isManagementRole(context?.role) &&
+    person.member.organization_member_id !== context?.organization_member_id
   const hidden = person.isOutsideView ? "—" : undefined
-  const hiddenWhy = person.isOutsideView ? "Not in your workspaces" : undefined
-  const teams = person.teams.length > 0 ? person.teams.join(", ") : undefined
+  const hiddenWhy = person.isOutsideView ? "Private" : undefined
+  const teams = isManagementRole(person.role)
+    ? "Every workspace"
+    : person.teams.length > 0
+      ? `${person.teams.join(", ")} ${person.teams.length > 1 ? "workspaces" : "workspace"}`
+      : ""
   const lastUsed = activeKeysOf(keys.data ?? [], person.member, now)
     .map((key) => key.last_used_at)
     .filter((at): at is string => typeof at === "string")
@@ -135,12 +158,21 @@ export function PersonPage({ personId }: { personId: string }) {
                 patch({ period: next })
               }}
             />
-            {canChangeRole ? (
-              <Button onPress={() => setRoleOpen(true)}>Change role</Button>
+            {actions.changeRole && selected && person.member.user_id ? (
+              <WorkspaceRoleSelect
+                key={person.member.user_id}
+                label={`Role in ${selected.name}`}
+                name={person.name}
+                userId={person.member.user_id}
+                orgRole={person.role}
+                currentRole={workspaceRole ?? "member"}
+                workspaceId={selected.workspace_id}
+                workspaceName={selected.name}
+              />
             ) : null}
-            {canRemove ? (
-              <Button variant="danger" onPress={() => setRemoveOpen(true)}>
-                Remove from organization
+            {actions.remove ? (
+              <Button variant="danger" onPress={() => openRemove(true)}>
+                Remove from workspace
               </Button>
             ) : null}
           </span>
@@ -152,20 +184,36 @@ export function PersonPage({ personId }: { personId: string }) {
               face={person.member.avatar_face}
             />
             {[
-              membershipLabel(person.role),
-              teams
-                ? `${teams} ${person.teams.length > 1 ? "workspaces" : "workspace"}`
-                : "",
+              organizationManagerLabel(person.role) ??
+                (selected && workspaceRole
+                  ? `${membershipLabel(workspaceRole)} in ${selected.name}`
+                  : ""),
+              teams,
               person.email,
             ]
               .filter(Boolean)
               .join(" · ")}
-            {person.isInvited ? <Chip tone="accent">Invited</Chip> : null}
+            {selected &&
+            isInheritedMember(person.member, selected.workspace_id) ? (
+              <span className="basis-full text-caption">
+                {INHERITED_ACCESS} in {selected.name}
+              </span>
+            ) : null}
+            {viewerLimit ? (
+              <span className="basis-full text-caption">
+                {viewerLimit.sentence}
+              </span>
+            ) : null}
           </span>
         }
       />
       <ErrorBanner error={people.error} />
 
+      {managedUsageOnly ? (
+        <p className="text-body text-muted">
+          Usage includes only the workspaces you manage.
+        </p>
+      ) : null}
       <KpiStrip isEmpty={false} columns={hasSessions ? 5 : 4}>
         <KpiCell
           // "Charged" rather than Home's "Spent": Home counts exempt spend too, so
@@ -279,23 +327,24 @@ export function PersonPage({ personId }: { personId: string }) {
       ) : (
         <p className="text-body text-muted">
           {person.isOutsideView
-            ? hasSessions
-              ? "Their spend and sessions are in workspaces you are not in."
-              : "Their spend is in workspaces you are not in."
+            ? "You can only see another person’s usage in workspaces you manage."
             : hasSessions
               ? "No sessions yet."
               : "No requests yet."}
         </p>
       )}
 
-      {isRoleOpen ? (
-        <ChangeRoleDialog person={person} onClose={() => setRoleOpen(false)} />
+      {selected && isRemoveOpen ? (
+        <RemovePersonDialog
+          person={person}
+          workspaceId={selected.workspace_id}
+          workspaceName={selected.name}
+          isOpen
+          onOpenChange={(open) => {
+            if (!open) closeRemove()
+          }}
+        />
       ) : null}
-      <RemovePersonDialog
-        person={person}
-        isOpen={isRemoveOpen}
-        onOpenChange={setRemoveOpen}
-      />
     </>
   )
 }

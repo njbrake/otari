@@ -23,7 +23,7 @@ from gateway.api.trace_capture import TRACE_SCOPE_KEY, TraceCaptureMiddleware, m
 from gateway.models.usage import UsageLog
 from gateway.services.log_writer import TracingLogWriter, _llm_call
 from gateway.services.tools import WEB_FETCH_TOOL_NAME, WebFetchBackend, builtin_fetch_resolved
-from gateway.services.traces import RequestTrace, RequestTraces, TraceWriter
+from gateway.services.traces import NativeToolObservation, RequestTrace, RequestTraces, TraceWriter
 from gateway.services.traces._writer import SPANS_DROPPED
 from gateway.services.web_fetch_service import WebFetchResult, WebFetchService
 from gateway.services.web_retrieval_policy import DomainPolicy, canonicalize_web_url
@@ -89,6 +89,18 @@ def _dropped(reason: str) -> float:
 # ---------------------------------------------------------------------------
 # The collector
 # ---------------------------------------------------------------------------
+
+
+def test_a_malformed_native_observation_is_dropped_without_logging_content() -> None:
+    trace = _trace()
+    observation = NativeToolObservation("opaque", "anthropic", "web_search", 0, input="private fixture query")
+    with patch("gateway.services.traces._collector.logger.debug") as debug:
+        trace.record_native_tool(attempt_id="invalid/parent", observation=observation)
+    assert trace.dropped == 1
+    assert not trace._native_pending
+    assert "private fixture query" not in repr(debug.call_args_list)
+    assert "invalid/parent" not in repr(debug.call_args_list)
+    debug.assert_called_once_with("Trace span not recorded (%s)", "InvalidSpanError")
 
 
 def test_a_usage_row_becomes_an_llm_span_with_what_billing_recorded() -> None:
@@ -170,6 +182,63 @@ def test_an_absorbed_attempt_is_a_recovered_error() -> None:
         "otari.routing.attempt_position": 1,
         "http.response.status_code": 429,
     }
+
+
+def test_a_failed_call_carries_the_code_and_reason_its_row_recorded() -> None:
+    trace = _trace()
+
+    trace.record_llm_call(
+        _llm_call(
+            _usage_row(status="error", status_code=402, error_code="insufficient_funds", error_reason="plan_stopped")
+        )
+    )
+
+    [span] = trace.spans
+    assert (span.outcome, span.error_class, span.error_code, span.error_reason) == (
+        "error",
+        "status_402",
+        "insufficient_funds",
+        "plan_stopped",
+    )
+
+
+def test_a_call_that_answered_carries_no_error_code() -> None:
+    trace = _trace()
+
+    trace.record_llm_call(_llm_call(_usage_row(error_code="rate_limited")))
+
+    [span] = trace.spans
+    assert (span.error_code, span.error_reason) == (None, None)
+
+
+def test_a_stream_the_client_cut_is_cancelled_not_failed() -> None:
+    trace = _trace()
+
+    trace.record_llm_call(_llm_call(_usage_row(status="incomplete", stream_cut_by="client")))
+    write = trace.finish(status_code=200, completed=False)
+
+    call, step = (
+        next(span for span in write.spans if span.kind == "llm"),
+        next(span for span in write.spans if span.kind == "step"),
+    )
+    assert (call.outcome, call.error_class, call.attributes["otari.stream.cut_by"]) == (
+        "cancelled",
+        "client_disconnected",
+        "client",
+    )
+    assert (step.outcome, step.error_class) == ("cancelled", "client_disconnected")
+
+
+def test_a_stream_the_provider_cut_stays_a_failure() -> None:
+    trace = _trace()
+
+    trace.record_llm_call(_llm_call(_usage_row(status="incomplete", stream_cut_by="provider")))
+    write = trace.finish(status_code=200, completed=False)
+
+    call = next(span for span in write.spans if span.kind == "llm")
+    step = next(span for span in write.spans if span.kind == "step")
+    assert (call.outcome, call.attributes["otari.stream.cut_by"]) == ("error", "provider")
+    assert step.outcome == "error"
 
 
 def test_client_text_in_a_routing_field_is_dropped_not_stored() -> None:

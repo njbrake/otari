@@ -50,7 +50,7 @@ describe("ActivityPage", () => {
     expect(within(row).getByText("1,200")).toBeInTheDocument()
     expect(within(row).getByText("300")).toBeInTheDocument()
     expect(within(row).getByText("842 ms")).toBeInTheDocument()
-    expect(within(row).getByText("$0.0123")).toBeInTheDocument()
+    expect(within(row).getByText("$0.012")).toBeInTheDocument()
     // Status is a dot plus an uppercase word now, not a pill.
     expect(within(row).getByText("Success")).toBeInTheDocument()
   })
@@ -322,9 +322,6 @@ describe("ActivityPage", () => {
   })
 
   it("shows the provider-reported compute time in the detail panel", async () => {
-    // provider_latency_ms is a diagnostic alongside Total time (otari#337); this
-    // asserts the row's value actually reaches the "Provider time" field rather
-    // than only being present in the fixture shape.
     const user = userEvent.setup()
     mockApi({
       rows: [entry({ provider: "groq", provider_latency_ms: 156 })],
@@ -1176,7 +1173,7 @@ describe("ActivityPage", () => {
     renderPage(<ActivityPage />)
 
     expect(
-      await screen.findByText("attempt 1 of 2 failed, served by openai:gpt-4o"),
+      await screen.findByTitle(/^fast: Fell back from .+ to gpt-4o$/),
     ).toBeInTheDocument()
     expect(
       screen.getByText("served on attempt 2 of 2 (a fallback candidate)"),
@@ -1218,7 +1215,7 @@ describe("ActivityPage", () => {
     renderPage(<ActivityPage />, "/activity?status=absorbed")
 
     expect(
-      await screen.findByText("attempt 1 of 2 failed, served by openai:gpt-4o"),
+      await screen.findByTitle(/^fast: Fell back from .+ to gpt-4o$/),
     ).toBeInTheDocument()
     expect(
       listCalls(calls).some((url) => url.includes("request_group_id=grp-1")),
@@ -1464,9 +1461,6 @@ describe("ActivityPage gateway-run tools", () => {
       id: "a non-numeric rate",
       line: { meter: "odd", units: "many", unit_rate: "flat", cost: 1 },
     },
-    // Copilot's case on #606: the discriminator is present and the field it
-    // implies is missing outright, so a guard keyed on the key alone narrows it
-    // and the renderer quotes a rate over no units at all.
     {
       id: "no units at all",
       line: { meter: "legacy", unit_rate: "flat", cost: 1 },
@@ -1530,7 +1524,7 @@ describe("ActivityPage gateway-run tools", () => {
         web_fetch: { billed: 0, errors: 1 },
         web_search: { billed: 1, errors: 0, unit_rate: 0.01 },
       },
-      expectedCost: "$0.01",
+      expectedCost: "$0.010",
     },
   ])(
     "shows the billed tool cost for $name",
@@ -1650,6 +1644,7 @@ describe("ActivityPage user naming", () => {
           user_alias: "Alice Example",
         }),
       ],
+      callerId: "someone-else",
     })
     renderPage(<ActivityPage />, "/activity?range=24h")
 
@@ -1672,6 +1667,11 @@ describe("ActivityPage user naming", () => {
           attribution_user_id: "81e24d08-7d1e-4287-a074-54aa57d9debc",
           full_name: "Alice Example",
         }),
+        organizationMember({
+          organization_member_id: "22222222-2222-2222-2222-222222222223",
+          user_id: "44444444-4444-4444-4444-444444444444",
+          attribution_user_id: "44444444-4444-4444-4444-444444444444",
+        }),
       ],
     })
     renderPage(<ActivityPage />, "/activity?range=24h")
@@ -1685,6 +1685,7 @@ describe("ActivityPage user naming", () => {
     // twice or replace it with a shortened form.
     mockApi({
       rows: [entry({ user_id: "ci-bot", user_alias: "ci-bot" })],
+      callerId: "someone-else",
     })
     renderPage(<ActivityPage />, "/activity?range=24h")
 
@@ -1718,10 +1719,6 @@ describe("ActivityPage user naming", () => {
     )
   })
 })
-
-// ---------------------------------------------------------------------------
-// Requests in flight, and the frozen log (issue #526)
-// ---------------------------------------------------------------------------
 
 function inFlightRequest(
   overrides: Partial<InFlightRequest> = {},
@@ -2230,9 +2227,6 @@ describe("ActivityPage for a tenant who does not operate the deployment", () => 
       (c) => c.method === "GET" && c.url.includes("/usage"),
     )
     expect(reads).not.toHaveLength(0)
-    // Every one of them, not merely one: a scope applied to the list and
-    // forgotten on the count or the summary would put another tenant's totals
-    // beside this tenant's rows (otari#837).
     for (const call of reads) {
       expect(call.url).toContain(`${API_ROOT}/organizations/me/usage`)
     }
@@ -2255,10 +2249,6 @@ describe("ActivityPage when the organization context fails", () => {
   })
 
   it("still asks for usage, and reports the refusal rather than painting an empty log", async () => {
-    // The usage hooks wait on `GET /api/v1/organizations/me` to learn which surface
-    // this caller may read. An errored context must not read as "keep waiting":
-    // that issues no request at all, and the page then states, with no banner,
-    // that a gateway serving traffic has none (otari#837).
     const calls: string[] = []
     vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
       const url = String(input)
@@ -2276,9 +2266,7 @@ describe("ActivityPage when the organization context fails", () => {
     })
     renderPage(<ActivityPage />)
 
-    // Takes the deployment-wide surface, as every operator gate does on a
-    // failed read (otari#876): an operator keeps their log, and the server
-    // refuses anyone else, so nothing crosses a tenant.
+    // Fails open: the server refuses a non-operator, so nothing crosses a tenant.
     await waitFor(() =>
       expect(calls.some((url) => url.startsWith(`${API_ROOT}/usage`))).toBe(
         true,

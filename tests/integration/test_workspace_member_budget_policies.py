@@ -18,7 +18,6 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from gateway.core.config import GatewayConfig
 from gateway.exceptions.budget_exceptions import (
     WorkspaceBudgetDefaultAlreadyExistsError,
     WorkspaceBudgetDefaultBudgetNotFoundError,
@@ -27,7 +26,6 @@ from gateway.exceptions.organizations_exceptions import NotAuthorizedError, Work
 from gateway.models.budgets import Budget, ScopedBudget, WorkspaceBudgetDefault
 from gateway.models.money import as_float
 from gateway.models.tenancy import (
-    InviteOrganizationMemberRequest,
     User,
     WorkspaceAssignmentRequest,
 )
@@ -47,9 +45,6 @@ from gateway.services.tenancy.provisioning_service import (
 )
 
 from .tenancy_helpers import (
-    NO_BLOCKED_ADDRESSES,
-    NO_MAIL_LIMIT,
-    NO_TERMS,
     budget_service,
     create_budget,
     create_member,
@@ -59,9 +54,6 @@ from .tenancy_helpers import (
 )
 
 pytestmark = pytest.mark.asyncio
-
-# Closed signup and no mail, whatever the environment says, so an unsent accept link is always returned.
-_TEST_CONFIG = GatewayConfig().model_copy(update={"open_signup": False, "public_base_url": None})
 
 
 async def _member_budget(
@@ -90,27 +82,19 @@ async def _limit(db: AsyncSession, ceiling: ScopedBudget) -> float | None:
     return as_float(budget.max_budget)
 
 
-async def _invite_and_accept(
-    service: OrganizationService, *, owner: User, email: str, workspace_id: uuid.UUID
-) -> uuid.UUID:
+async def _admit_member(service: OrganizationService, *, owner: User, email: str, workspace_id: uuid.UUID) -> uuid.UUID:
     """Put a member into one workspace the way an organization admits one, and return their account id."""
-    invited = await service.invite_active_organization_member_for_user(
-        user=owner,
-        request=InviteOrganizationMemberRequest(
-            email=email,
-            role="member",
-            workspace_assignments=[WorkspaceAssignmentRequest(workspace_id=workspace_id, role="member")],
-        ),
-        config=_TEST_CONFIG,
-        mail_limit=NO_MAIL_LIMIT,
-        blocked_addresses=NO_BLOCKED_ADDRESSES,
+    assert owner.active_organization_id is not None
+    users = UserRepository(service.db)
+    account = await users.get_by_email(email) or await users.create_local_identity(
+        full_name=None, email=email, active_organization_id=owner.active_organization_id
     )
-    assert invited.accept_link is not None
-    await service.accept_invitation(
-        invited.accept_link.split("token=", 1)[1], claims=NO_TERMS, blocked_addresses=NO_BLOCKED_ADDRESSES
+    await service.admit(
+        organization_id=owner.active_organization_id,
+        role="member",
+        user_id=account.id,
+        workspaces=[WorkspaceAssignmentRequest(workspace_id=workspace_id, role="member")],
     )
-    account = await UserRepository(service.db).get_by_email(email)
-    assert account is not None
     return account.id
 
 
@@ -193,7 +177,7 @@ async def test_member_added_via_organization_workspace_assignment_is_materialize
     )
 
     organization_service = OrganizationService(async_db, **membership_writes(async_db))
-    joined = await _invite_and_accept(
+    joined = await _admit_member(
         organization_service,
         owner=owner,
         email="new-hire@example.test",
@@ -244,7 +228,7 @@ async def test_reviving_a_suspended_workspace_membership_is_materialized(async_d
     assert await _member_budget(async_db, suspended_member.id) is None
 
     organization_service = OrganizationService(async_db, **membership_writes(async_db))
-    await _invite_and_accept(
+    await _admit_member(
         organization_service,
         owner=owner,
         email="revived@example.test",
@@ -601,13 +585,10 @@ async def test_editing_a_budget_moves_every_ceiling_naming_it(async_db: AsyncSes
 
 
 @pytest.mark.asyncio
-async def test_removing_a_member_takes_their_workspace_ceiling_with_them(async_db: AsyncSession) -> None:
-    """An orphaned ceiling is not inert, so removal has to sweep it.
+async def test_a_member_added_back_gets_the_ceiling_they_left(async_db: AsyncSession) -> None:
+    """Removal keeps the membership's ceiling, and adding the person back returns the same membership to it.
 
-    ``scoped_budgets.scope_id`` is not a foreign key, so nothing cascades. A
-    ceiling naming a membership that no longer exists can never bind again, and
-    it holds a RESTRICT reference to its budget, so leaving one behind refuses
-    that budget's deletion forever with no page listing ceilings to find it on.
+    The policy therefore does not hand them a second, empty ceiling.
     """
     org = await create_organization(async_db, slug="acme-sweep")
     owner = await create_member(async_db, org, role="owner", full_name="Owner")
@@ -623,11 +604,18 @@ async def test_removing_a_member_takes_their_workspace_ceiling_with_them(async_d
 
     workspace_service = WorkspaceService(async_db, **membership_writes(async_db))
     added = await workspace_service.add_member(user=owner, workspace_id=workspace.id, user_id=leaver.id)
-    assert await _member_budget(async_db, added.id) is not None
+    first = await _member_budget(async_db, added.id)
+    assert first is not None
+    ceiling_id = first.id
 
     await workspace_service.remove_member(user=owner, workspace_id=workspace.id, user_id=leaver.id)
+    kept = await _member_budget(async_db, added.id)
+    assert kept is not None and kept.id == ceiling_id
 
-    assert await _member_budget(async_db, added.id) is None, "the ceiling must not outlive the membership"
+    back = await workspace_service.add_member(user=owner, workspace_id=workspace.id, user_id=leaver.id)
+    assert back.id == added.id
+    returned = await _member_budget(async_db, back.id)
+    assert returned is not None and returned.id == ceiling_id
 
 
 async def test_the_read_surface_reports_a_calendar_alignment(async_db: AsyncSession) -> None:

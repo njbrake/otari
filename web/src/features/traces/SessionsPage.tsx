@@ -15,6 +15,7 @@ import { PageLoading } from "@/design-system/feedback/PageLoading"
 import { SearchField } from "@/design-system/forms/SearchField"
 import { useIsMobile } from "@/design-system/hooks/useIsMobile"
 import { PageIntro } from "@/design-system/layout/PageIntro"
+import { Section } from "@/design-system/layout/Section"
 import { TableScrollFrame } from "@/design-system/layout/TableScrollFrame"
 import { ActivityTimeline } from "@/features/activity/ActivityTimeline"
 import { ObserveColumnFilter } from "@/features/observe/ObserveColumnFilter"
@@ -24,8 +25,10 @@ import {
   laidOutColumns,
   useObserveTableLayout,
 } from "@/features/observe/observeTableLayout"
+import { rememberRange } from "@/features/observe/rememberedRange"
 import { useObserveScope } from "@/features/observe/useObserveScope"
 import { useViewWorkspace } from "@/features/observe/viewWorkspace"
+import { useShowUserColumn } from "@/features/users/teamUsers"
 import { useOrganizationContext } from "@/shared/api/organizations"
 import {
   DEFAULT_TRACE_SORT,
@@ -88,6 +91,7 @@ const SORT_COLUMNS: Record<TraceSortKey, string> = {
   errors: "levels",
   latency: "latency",
   tokens: "tokens",
+  spans: "spans",
   cost: "cost",
 }
 const isSortKey = (value: string): value is TraceSortKey =>
@@ -296,7 +300,9 @@ function SessionsPageContent({ embedded }: { embedded: boolean }) {
     (!peekWorkspace || opened.summary.workspace_id === peekWorkspace)
       ? opened
       : undefined
-  if (opened && !openedHere) setOpened(undefined)
+  useEffect(() => {
+    if (opened && !openedHere) setOpened(undefined)
+  }, [opened, openedHere])
   const shown = openedHere ?? detail.data
 
   const points = seriesQuery.data?.points
@@ -335,11 +341,18 @@ function SessionsPageContent({ embedded }: { embedded: boolean }) {
     ? rowsOnPageOf(count.data?.count, page, pageSize)
     : undefined
   const withMarks = anyHarnessMark(rows)
+  const showUser = useShowUserColumn(
+    rows.map((one) => one.user_id),
+    {
+      scope: JSON.stringify([base, range, custom?.start, custom?.end]),
+      isPlaceholder: traces.isPlaceholderData,
+    },
+  )
   // Inside the Overview the shared filters are set from the headers
-  // (`OBSERVE_FILTER_COLUMNS`): User, and Levels for the outcome.
+  // (`OBSERVE_FILTER_COLUMNS`): User, and Errors for the outcome.
   const tableColumns = useMemo(
     () =>
-      columns(peekId, withMarks).map((column) => {
+      columns(peekId, withMarks, !isMobile || showUser).map((column) => {
         const filter = embedded ? funnelFor("sessions", column.id) : undefined
         return filter
           ? {
@@ -348,12 +361,12 @@ function SessionsPageContent({ embedded }: { embedded: boolean }) {
             }
           : column
       }),
-    [peekId, withMarks, embedded],
+    [peekId, withMarks, isMobile, showUser, embedded],
   )
   // On a desk the person's own layout: their widths, without the columns they
-  // hid. The phone's cards keep every field, since nothing there can bring a
-  // hidden one back.
-  const layout = useObserveTableLayout("sessions")
+  // hid. The phone's cards keep every field but a User nobody needs, since
+  // nothing there can bring a hidden one back.
+  const layout = useObserveTableLayout("sessions", showUser)
   const shownColumns = useMemo(
     () =>
       isMobile
@@ -487,6 +500,7 @@ function SessionsPageContent({ embedded }: { embedded: boolean }) {
             }
             onPreset={(preset) => {
               pendingSelection.current = ""
+              rememberRange(preset.key)
               url.patch({
                 range: preset.key,
                 start_date: "",
@@ -517,6 +531,8 @@ function SessionsPageContent({ embedded }: { embedded: boolean }) {
             additive={false}
             totals={windowTotals(count)}
           />
+        </div>
+        <Section>
           {embedded ? null : (
             <div className="otari-toolbar flex flex-wrap items-center gap-2">
               {searchField(
@@ -565,8 +581,8 @@ function SessionsPageContent({ embedded }: { embedded: boolean }) {
             hasNextFallback={traces.data?.has_more ?? false}
             label="Sessions"
           />
-          {isOwner ? <BreakGlassLog /> : null}
-        </div>
+        </Section>
+        {isOwner ? <BreakGlassLog /> : null}
       </div>
 
       {open ? (

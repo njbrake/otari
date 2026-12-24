@@ -97,6 +97,7 @@ const WORKSPACE_ROUTES: ReadonlyArray<{
   readonly prepare?: (page: Page) => Promise<void>
 }> = [
   { route: "/", name: "overview", heading: /activity/i },
+  { route: "/lost-at-sea", name: "not-found", heading: /page not found/i },
   // The one page in this matrix with no page title, which is why its heading
   // regex names the greeting instead: a chat surface heads with the composer
   // and its own empty state, not with a title band, and the seeded deployment
@@ -116,12 +117,9 @@ const WORKSPACE_ROUTES: ReadonlyArray<{
   { route: "/guardrails", name: "guardrails", heading: /guardrails/i },
   { route: "/routing", name: "routing", heading: /routing/i },
   { route: "/keys", name: "keys", heading: /keys/i },
-  // The selected workspace's roster, which is not the organization one below:
-  // this page is on the workspace rail and stops at the workspace it names.
-  { route: "/members", name: "members", heading: /members/i },
   { route: "/budgets", name: "budgets", heading: /spend & budgets/i },
   // The member roster now carries what the users page used to: model access,
-  // blocking, and per-person spend. It is on the organization rail, which this
+  // blocking, and per-person spend. It is in the Organization group, which this
   // matrix reaches by URL like every other route here.
   {
     route: "/organization/members",
@@ -167,7 +165,7 @@ const WORKSPACE_ROUTES: ReadonlyArray<{
     name: "tools-mcp-servers",
     heading: /mcp servers/i,
   },
-  // The organization's own servers, on the organization rail. Captured at
+  // The organization's own servers, in the Organization group. Captured at
   // rest, an empty table on a fresh gateway; a server's own page and its
   // Workspaces table need a stored server, which the seed does not hold.
   {
@@ -180,7 +178,7 @@ const WORKSPACE_ROUTES: ReadonlyArray<{
   // is: this matrix is about how a page renders, not about which control opens
   // it. Accounts is not the members roster above, which stops at this
   // organization's boundary.
-  { route: "/settings", name: "settings", heading: /settings/i },
+  { route: "/settings", name: "settings", heading: /gateway/i },
   {
     route: "/admin/accounts",
     name: "admin-accounts",
@@ -286,19 +284,21 @@ test.describe("organization rail", () => {
   })
 
   test("workspace providers", async ({ page }) => {
-    // A workspace's own page on its Providers tab, reached from the list the
-    // way an admin reaches it, so the capture needs no workspace id up front.
+    // Reached through the rail, so the capture needs no workspace id up front.
     await login(page)
     await gotoRoute(page, "/workspaces")
-    // Scoped to the page body: the rail's own links name workspaces too.
-    await page
+    // By address: below `md` the rail's row is inside the closed drawer.
+    // Scoped to the page body, since the rail's own links name workspaces too.
+    const href = await page
       .getByRole("main")
       .getByRole("link")
       .filter({ hasText: /workspace/i })
       .first()
-      .click()
-    await page.getByRole("button", { name: "Providers" }).click()
-    await expect(page.getByRole("region", { name: "Providers" })).toBeVisible()
+      .getAttribute("href")
+    await gotoRoute(page, `${href}?tab=providers`)
+    await expect(
+      page.getByRole("region", { name: "Model & provider access" }),
+    ).toBeVisible()
     await captureScreenshot(page, "workspace-providers")
   })
 
@@ -363,6 +363,13 @@ test.describe("organization rail", () => {
       page.getByRole("heading", { name: /^Models on / }),
     ).toBeVisible()
     await captureScreenshot(page, "organization-provider-models")
+  })
+
+  test("organization provider access", async ({ page }) => {
+    await login(page)
+    await gotoRoute(page, "/organization/provider-access")
+    await expect(page.getByText("Restriction mode")).toBeVisible()
+    await captureScreenshot(page, "organization-provider-access")
   })
 
   test("organization guardrails", async ({ page }) => {
@@ -485,38 +492,6 @@ async function stubAdminSpendView(page: Page): Promise<void> {
     })
   })
 }
-
-/**
- * The member view of the workspace Members page.
- *
- * The organization's own roster is read-only there for a caller who does not
- * manage the organization (otari-ai#1960), because Members & roles is on the
- * organization rail and the shell opens that rail to nobody else. `login` is the
- * bootstrap operator, who is an owner, so the only way to capture the other
- * caller is to stub their context, as `stubAdminSpendView` does above and for
- * the same reason. The roster itself is served for real.
- */
-test.describe("organization member", () => {
-  test("workspace members", async ({ page }) => {
-    await login(page)
-    await page.route("**/v1/organizations/me", async (route) => {
-      const response = await route.fetch()
-      const context = await response.json()
-      await route.fulfill({
-        json: { ...context, role: "member", deployment_operator: false },
-      })
-    })
-    await gotoRoute(page, "/members")
-    await expect(
-      page.getByRole("heading", { name: /^members$/i }).first(),
-    ).toBeVisible()
-    // Awaited past the loading rows, so the capture is the populated table.
-    await expect(
-      page.getByRole("heading", { name: "Organization members" }),
-    ).toBeVisible()
-    await captureScreenshot(page, "members-organization-roster")
-  })
-})
 
 test.describe("organization admin", () => {
   test("organization spend and budgets", async ({ page }) => {
@@ -761,7 +736,7 @@ test("OAuth app consent", async ({ page }) => {
     "/oauth/authorize?client_id=thunderbolt&redirect_uri=http%3A%2F%2Flocalhost%3A5199%2Foauth%2Fotari",
   )
   await expect(
-    page.getByRole("heading", { name: "Connect to Thunderbolt" }),
+    page.getByRole("heading", { name: "Connect Thunderbolt" }),
   ).toBeVisible()
   await expect(page.getByRole("button", { name: "Allow access" })).toBeVisible()
   await captureScreenshot(page, "oauth-app-consent")

@@ -11,8 +11,6 @@
  *
  * | Type          | Fires when                                                | Severity        |
  * | ------------- | --------------------------------------------------------- | --------------- |
- * | 1 Account     | the edition that holds the organization's money says so   | its own         |
- * |               | (`overlayHomeAccount.tsx`; nothing in this build)         |                 |
  * | 2 Reached     | a limit's spend is at its maximum, period not ended       | urgent          |
  * | 3 Refused     | the gateway sent 403 in the last 24 hours, to someone     | urgent          |
  * |               | with no row of type 2                                     |                 |
@@ -37,14 +35,12 @@
  * last period's figure.
  */
 
-import type { ReactNode } from "react"
 import type { OrganizationSpendCeiling } from "@/client"
 import {
   calendarDaysUntil,
   DAY_MS,
   EXPIRY_WARN_DAYS,
 } from "@/features/home/days"
-import type { HomeAccount } from "@/features/home/overlayHomeAccount"
 import {
   type LimitTarget,
   perWords,
@@ -81,7 +77,6 @@ export type AttentionSource =
   | "failures"
   | "keys"
   | "providers"
-  | "account"
 export type AttentionState = ReadState
 
 /**
@@ -111,7 +106,7 @@ export function readsOf<Source extends string>(
   }
 }
 
-const SOURCE_NAMES: Record<Exclude<AttentionSource, "account">, string> = {
+const SOURCE_NAMES: Record<AttentionSource, string> = {
   limits: "Limits",
   refusals: "Refusals",
   failures: "Failures",
@@ -130,8 +125,6 @@ interface AttentionAction {
    * counted: Requests and API keys list the shell's selected workspace.
    */
   workspaceId?: string
-  /** A control an edition renders itself (`overlayHomeAccount.tsx`). */
-  node?: ReactNode
 }
 
 export interface AttentionItem {
@@ -152,8 +145,6 @@ export interface AttentionInput {
   targets: ReadonlyMap<string, LimitTarget>
   /** The user ids behind a person-level scope id (member, workspace member). */
   peopleOf: ReadonlyMap<string, readonly string[]>
-  /** What the edition holding the organization's money adds, if any. */
-  account: Pick<HomeAccount, "sourceName" | "attention" | "quietClause">
   /** The whole organization's last 24 hours, by error class. */
   orgDay: AttentionDay
   /**
@@ -343,22 +334,6 @@ function limitRows(input: AttentionInput): Ranked[] {
     })
   }
   return rows
-}
-
-function accountRow(input: AttentionInput): Ranked | undefined {
-  const row = input.account.attention
-  if (!row) return undefined
-  return {
-    type: 1,
-    scopeRank: 0,
-    used: row.isUrgent ? 1 : 0,
-    item: {
-      id: row.id,
-      isUrgent: row.isUrgent,
-      text: row.text,
-      action: { label: "", node: row.action },
-    },
-  }
 }
 
 /** " in the Platform workspace", where the organization has more than one. */
@@ -590,7 +565,6 @@ function quietLine(input: AttentionInput): { lead: string; detail: string } {
     `no key in use expires within ${EXPIRY_WARN_DAYS} days`,
   ]
   if (input.checksProviders) clauses.push("every provider is reachable")
-  if (input.account.quietClause) clauses.push(input.account.quietClause)
   const last = clauses.pop()
   const detail =
     clauses.length === 1
@@ -602,10 +576,7 @@ function quietLine(input: AttentionInput): { lead: string; detail: string } {
 /** The ordered list Home's attention band shows, and what to say when empty. */
 export function attention(input: AttentionInput): AttentionResult {
   const { states } = input
-  const { isLoading, notChecked } = readsOf(states, {
-    ...SOURCE_NAMES,
-    account: input.account.sourceName,
-  })
+  const { isLoading, notChecked } = readsOf(states, SOURCE_NAMES)
 
   const limits = states.limits === "ready" ? limitRows(input) : []
   const reached = new Set<string>()
@@ -617,7 +588,6 @@ export function attention(input: AttentionInput): AttentionResult {
     }
   }
   const ranked: Ranked[] = [
-    ...(states.account === "ready" ? [accountRow(input)] : []),
     ...limits,
     ...(states.refusals === "ready" ? refusedRows(input, reached) : []),
     ...(states.failures === "ready" ? failureRows(input) : []),

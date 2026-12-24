@@ -59,11 +59,19 @@ from gateway.api.deps import get_web_provider_client
 from gateway.api.routes import _batch_settlement, _video_settlement
 from gateway.api.routes import _pipeline as pipeline
 from gateway.api.routes._video_settlement import SETTLE_AFTER, sweep_unsettled_videos
-from gateway.core.config import API_KEY_HEADER, API_ROOT, COST_USD_HEADER, PRICING_SOURCE_HEADER, GatewayConfig
+from gateway.core.config import (
+    API_KEY_HEADER,
+    API_ROOT,
+    COST_USD_HEADER,
+    PRICING_SOURCE_HEADER,
+    REQUEST_ID_HEADER,
+    GatewayConfig,
+)
 from gateway.core.error_codes import (
     BILLING_URL_HEADER,
     ERROR_CODE_HEADER,
     INSUFFICIENT_FUNDS,
+    PRICING_REQUIRED,
     RATE_LIMIT_RULE_HEADER,
     RATE_LIMITED,
 )
@@ -122,7 +130,7 @@ class Fleet:
         return {"openai": None}
 
 
-class ProbeBilling:
+class ProbeBilling(BillingPort):
     def __init__(self, session):
         self.session = session
         SESSIONS.append(session)
@@ -137,7 +145,9 @@ class ProbeBilling:
         if "funds" in FAULTS:
             raise RuntimeError("billing down")
         if FUNDS["available"] <= 0:
-            raise InsufficientFundsError(FUNDS["available"], action_url=FUNDS.get("action_url"))
+            raise InsufficientFundsError(
+                FUNDS["available"], action_url=FUNDS.get("action_url"), reason=FUNDS.get("reason")
+            )
 
     async def has_funds_on_deposit(self, *, organization_id, billed, tools, actor_user_id):
         GATES.append(("has_funds_on_deposit", str(organization_id)))
@@ -162,7 +172,7 @@ class ProbeBilling:
 
     async def hold(self, *, organization_id, amount, hold_id):
         if self._unheld() < amount:
-            raise InsufficientFundsError(self._unheld())
+            raise InsufficientFundsError(self._unheld(), reason=FUNDS.get("reason"))
         self._stage_hold(hold_id, amount)
         HOLDS.append(("hold", amount))
 
@@ -170,7 +180,7 @@ class ProbeBilling:
         if FUNDING["plan"]:
             return Decimal("0")
         if self._unheld() < amount:
-            raise InsufficientFundsError(self._unheld())
+            raise InsufficientFundsError(self._unheld(), reason=FUNDS.get("reason"))
         self._stage_hold(hold_id, amount)
         HOLDS.append(("hold", amount, lasts))
         return amount
@@ -307,6 +317,14 @@ def billed_legacy_search(
 
 
 @pytest.fixture
+def billed_strict(
+    postgres_url: str, clean_database: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Generator[tuple[TestClient, ModuleType]]:
+    """``billed``, with ``require_pricing`` on as it is by default."""
+    yield from _billed(postgres_url, tmp_path, monkeypatch, require_pricing=True)
+
+
+@pytest.fixture
 def billed_sandbox(
     postgres_url: str, clean_database: None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> Generator[tuple[TestClient, ModuleType]]:
@@ -325,7 +343,7 @@ def _billed(
         database_url=postgres_url,
         master_key="test-master-key",
         auto_migrate=False,
-        require_pricing=False,
+        require_pricing=settings.pop("require_pricing", False),
         model_discovery=False,
         # The gateway's own key for one provider, which the fleet must never displace.
         providers={"anthropic": {"api_key": "sk-ant"}},
@@ -670,6 +688,136 @@ def test_a_refusal_for_insufficient_funds_names_where_to_add_them(
     detail = f"Insufficient funds ($0.00) to serve this request. Add funds at {url}."
     expected = {**error_body(detail), "billing_url": url}
     assert {name: payload.get(name) for name in expected} == expected
+
+
+_OPENAI_ROUTES = pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/chat/completions", {"messages": [{"role": "user", "content": "Hi"}]}),
+        ("/chat/completions", {"messages": [{"role": "user", "content": "Hi"}], "stream": True}),
+        ("/responses", {"input": "Hi"}),
+    ],
+    ids=["chat", "chat-stream", "responses"],
+)
+
+
+@_OPENAI_ROUTES
+@pytest.mark.parametrize("url", [None, "https://otari.example/billing"], ids=["no-url", "url"])
+def test_an_openai_client_is_given_the_reason_for_a_refusal_for_insufficient_funds(
+    billed: tuple[TestClient, ModuleType], path: str, body: dict[str, Any], url: str | None
+) -> None:
+    """OpenAI's SDKs read only ``error.message``, and hand ``error`` to callers as the exception's body."""
+    client, probe = billed
+    _price(client, "openai:gpt-4o")
+    key = _key(client)
+    probe.FUNDS.update(available=Decimal("0"), action_url=url)
+
+    response = client.post(f"{API_ROOT}{path}", json={"model": "openai:gpt-4o", **body}, headers=_auth(key))
+
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.text
+    assert response.headers["content-type"].startswith("application/json")
+    detail = "Insufficient funds ($0.00) to serve this request."
+    if url is not None:
+        detail = f"{detail[:-1]}. Add funds at {url}."
+        assert response.headers[BILLING_URL_HEADER] == url
+    else:
+        assert BILLING_URL_HEADER not in response.headers
+    link = {} if url is None else {"billing_url": url}
+    assert response.json() == {
+        "detail": detail,
+        "code": INSUFFICIENT_FUNDS,
+        **link,
+        "error": {
+            "message": detail,
+            "type": "invalid_request_error",
+            "detail": detail,
+            "code": INSUFFICIENT_FUNDS,
+            **link,
+        },
+    }
+    assert response.headers[ERROR_CODE_HEADER] == INSUFFICIENT_FUNDS
+    assert response.headers[REQUEST_ID_HEADER]
+
+
+@pytest.mark.parametrize("url", [None, "https://otari.example/billing"], ids=["no-url", "url"])
+def test_an_embeddings_refusal_for_insufficient_funds_is_readable_to_an_openai_client(
+    billed: tuple[TestClient, ModuleType], url: str | None
+) -> None:
+    client, probe = billed
+    _price(client, "openai:text-embedding-3-small")
+    key = _key(client)
+    probe.FUNDS.update(available=Decimal("0"), action_url=url)
+
+    response = client.post(
+        f"{API_ROOT}/embeddings",
+        json={"model": "openai:text-embedding-3-small", "input": "Hi"},
+        headers=_auth(key),
+    )
+
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.text
+    payload = response.json()
+    assert payload["error"]["message"] == payload["detail"]
+    assert payload["error"]["code"] == INSUFFICIENT_FUNDS
+    assert payload["error"].get("billing_url") == url
+    assert payload.get("billing_url") == url
+
+
+@_OPENAI_ROUTES
+def test_an_openai_client_is_told_a_model_needs_a_price_not_funds(
+    billed_strict: tuple[TestClient, ModuleType], path: str, body: dict[str, Any]
+) -> None:
+    client, probe = billed_strict
+    key = _key(client)
+    probe.FUNDS["available"] = Decimal("0")
+
+    response = client.post(f"{API_ROOT}{path}", json={"model": "openai:gpt-4o-unpriced", **body}, headers=_auth(key))
+
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.text
+    payload = response.json()
+    assert response.headers[ERROR_CODE_HEADER] == PRICING_REQUIRED
+    assert payload["code"] == PRICING_REQUIRED
+    assert payload["error"]["code"] == PRICING_REQUIRED
+    assert payload["error"]["type"] == "invalid_request_error"
+    assert payload["error"]["message"] == payload["detail"]
+    assert "billing_url" not in payload["error"]
+
+
+def test_an_openai_route_error_that_is_not_a_402_is_wrapped_too(billed: tuple[TestClient, ModuleType]) -> None:
+    client, _ = billed
+
+    response = client.post(
+        f"{API_ROOT}/chat/completions",
+        json={"model": "openai:gpt-4o", "messages": [{"role": "user", "content": "Hi"}]},
+        headers={API_KEY_HEADER: "Bearer not-a-key"},
+    )
+
+    assert response.status_code == status.HTTP_401_UNAUTHORIZED, response.text
+    payload = response.json()
+    assert payload["error"]["message"] == payload["detail"]
+    assert payload["error"]["type"] == "authentication_error"
+
+
+def test_the_messages_refusal_keeps_its_anthropic_envelope_alone(billed: tuple[TestClient, ModuleType]) -> None:
+    client, probe = billed
+    _price(client, "openai:gpt-4o")
+    key = _key(client)
+    url = "https://otari.example/billing"
+    probe.FUNDS.update(available=Decimal("0"), action_url=url)
+
+    response = client.post(
+        f"{API_ROOT}/messages",
+        json={"model": "openai:gpt-4o", "max_tokens": 16, "messages": [{"role": "user", "content": "Hi"}]},
+        headers=_auth(key),
+    )
+
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.text
+    detail = f"Insufficient funds ($0.00) to serve this request. Add funds at {url}."
+    assert response.json() == {
+        "type": "error",
+        "error": {"type": "invalid_request_error", "message": detail},
+        "code": INSUFFICIENT_FUNDS,
+        "billing_url": url,
+    }
 
 
 def test_a_request_on_the_gateways_own_key_never_reaches_billing(
@@ -1445,6 +1593,61 @@ def test_a_batch_on_a_deployment_paid_credential_is_refused_without_funds(
     assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.text
     assert response.headers[ERROR_CODE_HEADER] == INSUFFICIENT_FUNDS
     create.assert_not_called()
+
+
+def test_an_unpriced_deployment_paid_batch_is_refused_even_on_a_budget_exempt_key(
+    billed_strict: tuple[TestClient, ModuleType],
+) -> None:
+    """The deployment pays the provider whatever the key's budget says, so its results owe a price."""
+    client, probe = billed_strict
+    key = _key(client, exempt=True)
+
+    response, create = _create_batch(client, key, "batch_unpriced")
+
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.text
+    assert response.headers[ERROR_CODE_HEADER] == PRICING_REQUIRED
+    create.assert_not_called()
+    assert probe.HOLDS == []
+
+
+def test_an_unpriced_deployment_paid_batch_is_refused_for_its_price_before_its_funds(
+    billed_strict: tuple[TestClient, ModuleType],
+) -> None:
+    """Adding funds would not let it through, so the refusal names the price."""
+    client, probe = billed_strict
+    key = _key(client)
+    probe.FUNDS["available"] = Decimal("0")
+
+    response, create = _create_batch(client, key, "batch_unpriced")
+
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.text
+    assert response.headers[ERROR_CODE_HEADER] == PRICING_REQUIRED
+    assert "require_funds_on_deposit" not in [gate for gate, _ in probe.GATES]
+    create.assert_not_called()
+
+
+def test_a_deployment_paid_batch_on_a_per_request_rate_is_refused(billed: tuple[TestClient, ModuleType]) -> None:
+    """Its lines would be settled as tokens at a per-request rate, so it is refused even with require_pricing off."""
+    client, probe = billed
+    priced = client.post(
+        f"{API_ROOT}/pricing",
+        json={
+            "model_key": "openai:gpt-4o",
+            "input_price_per_million": 0.01,
+            "output_price_per_million": 0.0,
+            "unit": "request",
+        },
+        headers=MASTER,
+    )
+    assert priced.status_code == status.HTTP_200_OK, priced.text
+    key = _key(client)
+
+    response, create = _create_batch(client, key, "batch_per_request")
+
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.text
+    assert "is priced per request" in response.json()["detail"]
+    create.assert_not_called()
+    assert probe.HOLDS == []
 
 
 def _batch(
@@ -2602,6 +2805,34 @@ def test_a_decision_is_refused_without_funds_before_the_provider_is_called(
     upstream.assert_not_called()
     assert probe.LEDGER == []
     assert _user(client)["reserved"] == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("priced", [True, False], ids=["hold refused", "funds gate refused"])
+def test_a_decision_refused_without_funds_records_why_on_its_row(
+    billed_decisions: tuple[TestClient, ModuleType], db_session_factory: Callable[[], Session], priced: bool
+) -> None:
+    """The setup guide reads a row by its code: without one, an unfunded decision looks like an unpriced model."""
+    client, probe = billed_decisions
+    if priced:
+        _price_decisions(client)
+    key = _key(client)
+    probe.FUNDS["available"] = Decimal("0")
+    probe.FUNDS["reason"] = "plan_stopped"
+
+    response, upstream = _decide(client, key)
+
+    assert response.status_code == status.HTTP_402_PAYMENT_REQUIRED, response.text
+    upstream.assert_not_called()
+    with db_session_factory() as db:
+        rows = list(
+            db.execute(
+                select(UsageLog.status_code, UsageLog.error_code, UsageLog.error_reason).where(
+                    UsageLog.user_id == "billed"
+                )
+            )
+        )
+    assert [tuple(row) for row in rows] == [(402, INSUFFICIENT_FUNDS, "plan_stopped")]
+    assert response.headers["Otari-Error-Reason"] == "plan_stopped"
 
 
 def test_a_decision_whose_hold_does_not_commit_is_not_served(billed_decisions: tuple[TestClient, ModuleType]) -> None:

@@ -46,7 +46,7 @@ export function PhoneRow({
       type="button"
       onClick={onOpen}
       aria-current={isOpen ? "true" : undefined}
-      className={`flex min-h-16 w-full items-start gap-3 border-border border-b px-4 py-3 text-left focus-visible:otari-focus-ring ${
+      className={`otari-gutter flex min-h-16 w-full items-start gap-3 py-3 text-left focus-visible:otari-focus-ring ${
         isOpen ? "bg-surface-subtle" : isFailed ? "bg-danger-subtle" : ""
       }`}
     >

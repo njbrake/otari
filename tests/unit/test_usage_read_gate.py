@@ -8,7 +8,14 @@ import pytest
 
 from gateway.core.unit_of_work import UnitOfWork
 from gateway.exceptions.usage_and_telemetry_exceptions import UsageReadsBusyError
-from gateway.repositories.usage_and_telemetry import UsageFilters, UsageLogRepository, UsageRefinements, UsageScope
+from gateway.repositories.usage_and_telemetry import (
+    TaskBudgetRepository,
+    TaskContextRepository,
+    UsageFilters,
+    UsageLogRepository,
+    UsageRefinements,
+    UsageScope,
+)
 from gateway.services.api_keys import ApiKeyService
 from gateway.services.organizations import UserAccess
 from gateway.services.usage_and_telemetry import HeavyUsageReads, UsageService
@@ -95,6 +102,8 @@ def _service(gate: HeavyUsageReads, connections: _Counter, running: _Counter) ->
     return UsageService(
         cast(UnitOfWork, uow),
         cast(UsageLogRepository, _SlowUsageLogs(uow, running)),
+        cast(TaskContextRepository, object()),
+        cast(TaskBudgetRepository, object()),
         keys=cast(ApiKeyService, object()),
         users=cast(UserAccess, object()),
         heavy_reads=gate,
@@ -201,6 +210,8 @@ def test_a_sorted_or_searched_page_waits_its_turn_and_the_newest_page_does_not(
     service = UsageService(
         cast(UnitOfWork, uow),
         cast(UsageLogRepository, _Pages()),
+        cast(TaskContextRepository, object()),
+        cast(TaskBudgetRepository, object()),
         keys=cast(ApiKeyService, names),
         users=cast(UserAccess, names),
         heavy_reads=gate,

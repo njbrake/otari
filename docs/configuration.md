@@ -2,7 +2,8 @@
 
 Otari reads a YAML file, environment variables, and selected settings stored by
 the management API. Start with [`config.example.yml`](../config.example.yml);
-the running dashboard's Settings page shows the effective non-secret scalar
+the running dashboard's Gateway page (account menu, then **Settings**, then
+**Deployment** → **Gateway**) shows the effective non-secret scalar
 configuration and which values can be changed without a restart.
 
 ## Config file
@@ -124,6 +125,18 @@ the corresponding startup value after the database is available.
 | `update_check` | Check otari.ai daily for new releases and security fixes, sending the version and a random install id. Unset (the default) asks an operator in the dashboard, except that `DO_NOT_TRACK` (`1`, `true` or `yes`) or a non-empty `CI` then answers `false` and nothing is asked; `true` or `false` answers for them and wins over both. See [Update check](update-check.md). |
 | `health_checks_enabled` | Offer the Health page and its scheduled checks of the hosted providers' models. Defaults to `true`; startup setting. See [Health checks](health-checks.md). |
 | `mcp_catalog_enabled` | Offer the MCP server catalog. Defaults to `true`; startup setting. See [MCP server catalog](mcp-catalog.md). |
+| `vector_store_database_provider`, `vector_store_database_url`, `vector_store_database_api_key` | The vector database the deployment's vector stores use when a workspace has not connected its own. The URL may be private, since the operator sets it. See [Vector stores](vector-stores.md). |
+| `vector_store_database_name` | A stable name for that database. Stores record it, so the URL can change without stranding them. Stores recorded by the current URL move to it when an instance starts with it set; change the URL only once every instance runs with the name. Unset, stores record the URL itself. See [Vector stores](vector-stores.md#the-deployments-database). |
+| `vector_store_default_embedding_model`, `vector_store_default_embedding_dimension` | The embedding model a new vector store is pinned to when neither the request nor its workspace names one. See [Vector stores](vector-stores.md). |
+| `vector_store_search_timeout_sec` | The longest the vector database part of one search may take, every call included except closing the connection afterwards (default 30 seconds). A search that runs over answers 504: unbilled while the database is being readied, before the query is embedded, and billed after. See [Search](vector-stores.md#search). |
+| `vector_store_ingestion_enabled` | Whether this process ingests files attached to vector stores and deletes the chunks of removed files and deleted stores (default `true`). Files attached and removals made while it is off wait in the gateway's database. `otari worker` refuses to start with it off. See [Ingestion](vector-stores.md#ingestion), [Separate ingestion workers](deployment.md#separate-ingestion-workers) and [Deleting](vector-stores.md#deleting). |
+| `vector_store_ingestion_concurrency`, `vector_store_ingestion_poll_interval_sec` | How many files one process ingests at once (default 2, or 8 in [`otari worker`](deployment.md#separate-ingestion-workers); at most 32), and how long it waits, with nothing to do, before looking again for a queued file or a due removal (default 2 seconds, 0.1 to 300). At 300, a deleted store's data can wait 5 minutes for its first delete. Every process that ingests also runs up to two removals at once, whatever the concurrency. |
+| `vector_store_ingestion_max_running_per_workspace` | How many files of one workspace may be ingested at once, across every process sharing the database, before its other files wait behind other workspaces' (default 1, at most 1024; 0 takes files purely by age). Only a preference: with no other workspace waiting, free workers still take its files, so a deployment with one workspace uses every worker. It is not round-robin. See [Limits](vector-stores.md#limits). |
+| `vector_store_ingestion_lease_sec`, `vector_store_ingestion_max_attempts` | How long a worker that stopped answering holds a file before another takes it over (default 300 seconds, 60 to 86400), and how many tries a file gets before it fails (default 5, 1 to 50). The clocks of every process sharing the database must agree to well within two thirds of the lease. A worker stopped at shutdown tries to hand its file back at once, without using up a try; if that hand-back fails, the file waits for its lease to run out and the try counts. |
+| `vector_store_ingestion_kept_chunks_days` | How many days the chunks already embedded are kept for a file that failed on something that may pass, so that attaching it again can carry on after them (default 7, 1 to 365). After that a worker deletes them; with ingestion off in every process, they stay. |
+| `vector_store_ingestion_job_timeout_sec` | The longest one try at a file may run (default 1800 seconds, 60 to 86400). A try that runs over is stopped and retried later. |
+| `vector_store_ingestion_max_file_bytes`, `vector_store_ingestion_max_chunks_per_file` | The largest file ingestion reads (default 64 MiB, at most 1 GiB) and the most chunks one file may make (default 20000, at most 200000); a file over either fails as `invalid_file`. |
+| `vector_store_ingestion_embedding_batch` | How many chunks are embedded in one call (default 64, at most 2048), each call one usage row. A batch the model refuses as too long is sent again in parts, each its own call. Otari does not know each provider's cap on inputs per call, so keep this at or below the lowest cap among the models your stores use (Cohere's is 96). |
 | `mcp_catalog_sync` | Whether Otari copies the MCP Registry into the catalog: `off`, `manual` (the default, loaded from **Browse catalog**), or `scheduled`. `off` suits a deployment with no outbound access. |
 | `mcp_catalog_sync_interval_hours` | Hours between syncs when `mcp_catalog_sync` is `scheduled`, from 1 to 720. Defaults to 24. |
 | `organization_oidc_enabled` | Offer organizations their own OIDC sign-in connection: the **Single sign-on** page and its routes. Defaults to `true`; startup setting. `false` removes both, so no organization can configure a connection or sign in through one. Stored connections are kept. See [Single sign-on](sso.md). |
@@ -135,6 +148,7 @@ the corresponding startup value after the database is available.
 | `rate_limits` | Requests per minute, tokens per minute and requests in flight, per deployment, API key, user or model. Also managed from the dashboard. See [Rate limit rules](#rate-limit-rules). |
 | `budgets` | Budgets declared by id and written to the database at every start. See [Budgets and API keys in config](#budgets-and-api-keys-in-config). |
 | `api_keys` | API keys, service keys among them, declared with a secret you choose and written to the database at every start. See [Budgets and API keys in config](#budgets-and-api-keys-in-config). |
+| `max_api_key_lifetime_days` | Longest lifetime an API key may be given, in days from the key's creation. A new key needs an expiry within it, and a later one, or none, is refused with 400. An edit may move a key's expiry up to the limit and cannot clear it; a key that already expires later may only move its expiry earlier, and one with no expiry may keep none or be given one at most that many days from now. Unset, the default, is no limit; a set value is between 1 and 36500. The setup guide gives its key the longest expiry allowed. Keys declared in config.yml, the bootstrap key and OAuth app keys are created without the limit. See [API keys](api-keys.md#create-a-key). |
 | `federation_issuers` | OpenID Connect issuers whose identity tokens may authenticate as an API key in place of its secret. Empty, the default, turns it off. Setting it requires `OTARI_SECRET_KEY` and `federation_audiences`, or the gateway refuses to start. See [Workload identity](workload-identity.md). |
 | `federation_audiences` | The audiences this deployment answers to, one of which an identity token must name in its `aud` claim. Required once `federation_issuers` or `federation_member_rules` is set. See [How a token is checked](workload-identity.md#how-a-token-is-checked). |
 | `federation_member_rules` | Let an organization's owners and admins give their own API keys federation rules naming any public https issuer, matched only in the token exchange that names them. Defaults to `false`. Setting it requires `OTARI_SECRET_KEY` and `federation_audiences`. See [Rules on a member's own key](workload-identity.md#rules-on-a-members-own-key). |
@@ -144,7 +158,7 @@ the corresponding startup value after the database is available.
 | `provider_max_retries` | How many times a provider SDK retries a failed call before Otari sees the failure. Unset keeps each SDK's default. See [Provider retries](#provider-retries). |
 | `provider_supported_countries` | The countries each provider type serves, such as `openai: [US, DE]`. A request from another country skips that provider. Empty, the default, turns it off. See [Supported countries](#supported-countries). |
 | `client_country_header` | A header a trusted proxy sets to the client's country code, such as `CF-IPCountry`. See [Supported countries](#supported-countries). |
-| `client_country_database` | Path to a MaxMind DB country file the client address is looked up in. When set, a country file stored from the Settings page is not read. See [Supported countries](#supported-countries). |
+| `client_country_database` | Path to a MaxMind DB country file the client address is looked up in. When set, a country file stored from the Gateway page is not read. See [Supported countries](#supported-countries). |
 | `closed_model_providers` | Providers whose models are closed, so a plan for open-weight models does not cover them, except a model in `closed_model_open_families`. A model on any other provider is open-weight unless its name is in `closed_model_families`. Defaults to Anthropic, Gemini, Vertex AI, xAI and OpenAI, with their Azure and Vertex variants. |
 | `closed_model_families` | Model name prefixes that are closed on any provider, matched after the last `/` and any vendor prefix (OpenRouter's `anthropic/claude-sonnet-4` and Bedrock's `us.anthropic.claude-sonnet-4` are both `claude`). A prefix matches a whole word unless it ends in `-`: `o3` matches `o3-mini` but not `o3x`, and `gpt-` matches any name it starts. Defaults to `claude`, `gemini`, `grok`, `gpt-`, `chatgpt` and `o1` to `o9`. |
 | `closed_model_open_families` | Model name prefixes that are open-weight even on a closed provider or in a closed family, matched the same way. Defaults to `gpt-oss` and `gemma`. |
@@ -152,13 +166,14 @@ the corresponding startup value after the database is available.
 | `streaming_first_chunk_hold_ms` | How long the gateway holds a streaming response's status line for the provider's first chunk, so a provider failure before any output gets its own HTTP status, and falls over in a routing policy, rather than ending a `200` in an error event. A slower provider still streams. Defaults to 15000; `0` commits the response as soon as the stream opens. See [Error codes](api-reference.md#error-codes). |
 | `telemetry_retention_days` | Days imported usage rows and agent telemetry are kept before a background sweep deletes them, every six hours. Usage the gateway served is never deleted, budget-exempt traffic included. Defaults to `0`, which keeps everything. See [Keep imported usage for a set time](external-usage.md#keep-imported-usage-for-a-set-time). |
 | `idempotency_retention_sec` | How long a completion sent with an `Idempotency-Key` is kept for a retry to replay. Defaults to a day; `0` ignores the header. Needs `OTARI_SECRET_KEY`, which encrypts the stored response. See [Retrying safely](api-reference.md#retrying-safely). |
-| `provider_request_timeout_seconds` | How long a non-streaming provider call may take, in seconds. Defaults to 600. Connecting stays capped at 5 seconds for providers whose SDK separates the two (Anthropic, OpenAI and OpenAI-compatible, Groq, Cerebras, Together); Bedrock, Gemini, Vertex AI, Mistral and Cohere apply the value as a whole. Without it, Anthropic's SDK refuses a non-streaming request with a large `max_tokens`. Providers with no per-request timeout, and a provider whose `client_args` sets its own `timeout`, keep their client's timeout. |
+| `inference_max_request_bytes` | The largest request body the Messages, Chat Completions, Responses and Playground chat routes accept, in bytes. A larger one is refused with `413` before it is parsed or sent to a provider. Defaults to 32 MiB, the largest body Anthropic accepts. File uploads are bounded by `files_max_bytes` instead. |
+| `provider_request_timeout_seconds` | How long a non-streaming provider call may take, in seconds. Defaults to 600. It also bounds each embedding call made to ingest a file into a vector store, whichever the provider, its SDK's retries included. Connecting stays capped at 5 seconds for providers whose SDK separates the two (Anthropic, OpenAI and OpenAI-compatible, Groq, Cerebras, Together); Bedrock, Gemini, Vertex AI, Mistral and Cohere apply the value as a whole. Without it, Anthropic's SDK refuses a non-streaming request with a large `max_tokens`. Providers with no per-request timeout, and a provider whose `client_args` sets its own `timeout`, keep their client's timeout. |
 | `tinfoil_max_output_tokens` | The most a request through the [Tinfoil relay](private-inference-with-tinfoil.md) may generate, which the enclave enforces and Otari holds budget for. Defaults to 16384. A client may ask for less with `X-Tinfoil-Max-Output-Tokens`. |
 | `tinfoil_max_request_bytes` | The largest encrypted request body the Tinfoil relay accepts, in bytes. Defaults to 8 MiB. Otari holds a token of budget per byte, so this also bounds one request's hold. |
 | `tinfoil_connect_timeout_seconds` | How long the Tinfoil relay waits to connect to an enclave. Defaults to 30: Tinfoil can take over 10 seconds to accept a connection. |
 | `tinfoil_read_timeout_seconds` | How long the Tinfoil relay waits for an enclave's next bytes before treating its answer as cut off. Defaults to 600; a model that thinks before answering sends nothing for a while. |
 | `tinfoil_usage_grace_seconds` | How long the Tinfoil relay keeps reading an answer its client stopped reading, so a usage report about to arrive settles the request on what it used rather than its whole hold. Defaults to 2. |
-| `enable_metrics` | Serve Prometheus metrics at `/metrics`. Needs the `metrics` extra (`pip install gateway[metrics]`), which the Docker image installs; setting this without it refuses to start. |
+| `enable_metrics` | Serve Prometheus metrics at `/metrics`, on `otari serve` and `otari worker` alike. Needs the `metrics` extra (`pip install gateway[metrics]`), which the Docker image installs; setting this without it refuses to start. |
 | `metrics_require_api_key` | Serve `/metrics` only to the master key or an API key holding the `metrics:read` scope, sent as `Authorization: Bearer <key>`. Defaults to `false`, which answers anyone who can reach the port. See [Metrics](run-the-dashboard.md#metrics). |
 | `trace_content_enabled` | Keep what an agent session's spans were about: prompts, commands, file paths, tool call arguments. Defaults to `false`. See [Keeping what a span was about](sessions.md#keep-what-a-session-was-about). |
 | `trace_content_tool_output` | Also keep what each tool returned, on a request routed through Otari that keeps content. A workspace can still turn it off for itself. Defaults to `false`. |
@@ -368,8 +383,8 @@ before enforcing it. `mode: enforce` is the default.
   matches what an enforced rule would keep. A request something else refuses
   is not reported.
 
-Rules can also be managed from the dashboard (**Settings**, **Rate limit
-rules**) or through `/api/v1/rate-limits`:
+Rules can also be managed from the dashboard (**Rate limit rules** on
+the **Gateway** page, under **Deployment** in **Settings**) or through `/api/v1/rate-limits`:
 
 - A change applies at once on the replica that served it and within 30 seconds
   on the others; a changed rule keeps what it already counted.
@@ -560,7 +575,7 @@ deployment mint and print one anyway.
 whose `user` field names someone other than an ordinary key's user (service
 keys and the master key name users by design); a key's own value
 overrides it, as [Mismatched `user` fields](api-keys.md#mismatched-user-fields)
-describes. It is a runtime setting, changed on the Settings page or with
+describes. It is a runtime setting, changed on the Gateway page or with
 `PATCH /api/v1/settings`.
 
 ### Search tools on a key's model list
@@ -581,8 +596,10 @@ These settings govern how [budgets](budgets.md) are enforced:
 | --- | --- |
 | `budget_strategy` | `for_update` (the default), `cas` (lock-free), or `disabled`, which bypasses budget enforcement for the whole deployment. |
 | `budget_reservation_ttl_sec` | How long a request's budget hold may stay in flight before it is treated as leaked and returned, as for a crashed request. Defaults to 900 (15 minutes); it must comfortably exceed the slowest request the deployment serves. The sweep also returns a hold no in-flight request records once its counter has gone this long without a write. |
-| `budget_estimate_default_output_tokens` | The output tokens a hold assumes for a request that sets no output limit. Defaults to 1024. |
+| `budget_estimate_default_output_tokens` | The output tokens a hold assumes for a request that sets no output limit, where the catalog does not know the model's own output limit (a request on a model it knows holds that limit). Defaults to 1024. |
+| `budget_estimate_stored_context_tokens` | The input tokens a hold assumes for the stored conversation a Responses turn continues (`previous_response_id`, `conversation` or a stored `prompt`), where the catalog does not know the model's context window. Defaults to 128000. |
 | `stream_missing_usage_policy` | How a token-priced model is billed for a successful answer, streamed or not, that the provider returned without usage data: `estimate` (the default) charges an estimate of the request's own prompt and output limit, `fail` charges it and records the request as an error, and `allow_free` charges nothing for the model. The output limit is the request's `max_tokens`, or `budget_estimate_default_output_tokens` when it sets none, capped at the model's output limit where models.dev knows it. A model priced per request is unaffected. |
+| `stream_abandoned_usage_wait_seconds` | How long Otari keeps reading a reasoning model's stream after its client leaves, so the request is billed the usage the provider reports last, hidden reasoning included; a model models.dev does not describe counts as a reasoning model. Stopping such a stream therefore bills the whole answer the provider reports. Nothing read is sent anywhere. When the usage does not arrive in time, `estimate` and `fail` bill the request's hold, its prompt and whole output limit, rather than a measured answer. A model that does not reason is closed at once. Defaults to 60, at most 600, and never past the request's hold: the wait ends 30 seconds (a quarter of a shorter `budget_reservation_ttl_sec`) before the hold expires, counting the time the request has already run, so a request that leaves 840 seconds into a 900-second hold is read on for about 30 seconds; `0` does not read on, so `estimate` and `fail` settle at the hold at once. See [A stream the client leaves](budget-enforcement.md#a-stream-the-client-leaves). |
 
 A budget's per-minute limits, `rpm_limit` and `tpm_limit`, are counted in
 `rate_limit_store`, so with Redis they hold across replicas; see
@@ -1073,7 +1090,7 @@ is read first and the file only when the header is absent.
   a service that uses it to credit DB-IP, for example with a link to
   `https://db-ip.com` where the service names its data sources. A file reaches
   Otari in one of two ways:
-  - Upload it in the **Country file** card on the dashboard's Settings page, or
+  - Upload it in the **Country file** card on the dashboard's Gateway page, or
     with `PUT /api/v1/settings/country-database` (a country database, up to
     32 MiB). Otari stores it in the database; the uploading replica reads it at
     once and the others within 30 seconds. A rejected file, or one a replica
@@ -1109,6 +1126,40 @@ master key is the operator, not an account, so its requests are gated on the
 request's country alone. A refusal names the request's country and never one
 of the account's, nor which country the list left out; the usage row's detail, a
 dropped candidate's operator detail and the log say which.
+
+### IP consent
+
+`ip_consent_providers` lists provider types that serve a person only once they
+have agreed that the deployment stores their IP address:
+
+```yaml
+ip_consent_providers: [openai]
+```
+
+As an environment variable, the list is JSON:
+`OTARI_IP_CONSENT_PROVIDERS='["openai"]'`. Empty, the default, holds no
+provider to it and offers no checkbox.
+
+Each person agrees through an optional checkbox at signup or on the account
+page, and can withdraw it there. Only that checkbox stores an address; see
+[Sign-in](sign-in.md) for what it stores. The access log and the gateway's own
+log lines leave the caller's address out. The agreement is each person's own:
+
+- A key or dashboard session that bills to a person's account, whoever issued
+  it, is held to that person's agreement: the listed providers are closed to it
+  until they agree. Other members of the same organization are not affected.
+- The master key, a service key, and a key that bills to a user with no account,
+  such as a name an operator chose, are not held to it.
+- A call on work a provider already accepted, such as a batch's status, results
+  or cancellation, is not held to it, so withdrawing does not strand that work.
+
+A closed provider is treated the way an unlisted country is: a routing policy
+or catalog id skips its candidates, and a plain model, pass-through call or
+new batch is refused with a `403` and the `ip_consent_required` code. A policy
+left with no usable candidate is refused the same way when agreeing would open
+one of them. The list
+keys on who serves the call, as `provider_supported_countries` does, so it
+covers every instance and hosted provider of that type.
 
 ## Pricing
 
@@ -1156,7 +1207,7 @@ prices stays unpriced rather than guessing, so set a price for it or name the
 provider.
 
 Default pricing is off by default because provider catalogs and reseller rates
-change. Turning it on, from Settings or the dashboard's **Enable default
+change. Turning it on, from the Gateway page or the dashboard's **Enable default
 pricing**, or in YAML or the environment followed by a restart, switches on the
 hosted providers' models that were offered switched off for want of a price and
 that it prices ([Hosted providers](hosted-providers.md)).
@@ -1281,20 +1332,20 @@ the stated charge too, rather than recorded with no cost.
 Models page to a visitor with no credential, so a deployment can show what it
 serves before anyone signs up. A visitor sees the configured `providers:`
 instances and any hosted models the deployment serves to every organization,
-priced at the deployment's rates, and never a hosted provider restricted to one
-organization, an organization's
-override, key-scoped allow-list, or usage. A caller who sends a credential is
-served as that caller, valid or not. The setting is off by default and can be
-changed at runtime.
+priced at the deployment's rates, and never models restricted to one
+organization, an organization's overrides, key-scoped allow-lists, or usage.
+A caller who sends a credential is served as that caller, valid or not. The
+setting is off by default and can be changed at runtime.
 
-The same setting publishes the Providers pages: `GET /api/v1/catalog/providers`
-lists every provider instance offering a model the caller may see, with how many,
-and `GET /api/v1/catalog/providers/{name}` lists that instance's models at its own
-rates for the caller. Both are read from the Models catalog, so a provider is
-listed exactly when one of its models is, and an instance the caller may not see
-answers 404. A hosted provider links its own terms of service and privacy policy
-there through its `terms_url` and `privacy_url`, each an absolute `http` or `https`
-address with no username or password; a `providers:` instance has neither.
+The same setting makes the Providers pages public. `GET /api/v1/catalog/providers`
+lists every hosted provider, including disabled providers and those restricted
+to one organization. Visitors can see their instance names, implementations,
+terms of service and privacy links. Other providers appear only when the caller
+can see at least one of their models.
+
+Counts and `GET /api/v1/catalog/providers/{name}` include only models the caller
+can see in the Models catalog, at that caller's rates. A hosted provider with
+no visible models has a count of zero and an empty model list.
 
 Anonymous reads are throttled per client address by
 `public_catalog_rate_limit_per_minute`, sixty a minute by default and its own
@@ -1465,6 +1516,7 @@ as a price per image, and a token price is never read as a price per request.
 | Audio transcription | `audio` input | The length the provider reports, else the length of the uploaded file, and tokens for a token-billed model such as `gpt-4o-transcribe` | `second` per second, `minute` per minute, `request`, or `token` |
 | Audio speech | `text` input | The characters of `input` | `character` per million characters, or `request` |
 | Moderations | `text` input | One request | `request`; a rate priced at zero settles free |
+| Batches | none | Each line's tokens, when its results are read | `token` only: a batch at a rate in any other unit is refused with a 402 (`pricing_required`) |
 | Videos | `video` output | The seconds the job reports, else the seconds asked for; a job neither gives a length is billed what the provider charged, else 8 seconds | `second` per second ([Videos](api-reference.md#videos)) |
 
 A rate that cannot price what an endpoint reports leaves the request unpriced:
@@ -1477,7 +1529,10 @@ A rate that cannot price what an endpoint reports leaves the request unpriced:
 
 With `require_pricing` on, speech, image generation, embeddings, rerank and
 direct search refuse such a rate (an `image` rate on embeddings, a `token`
-rate on speech) rather than serve unpriced. Audio transcription and
+rate on speech) rather than serve unpriced. Batches refuse an unpriced model,
+and a rate in any unit but `token` whether or not `require_pricing` is on; a
+key exempt from budget is let through only when the gateway's own credential
+serves the batch, not the deployment's hosted one. Audio transcription and
 moderations are still served, with no cost on the row. A missing cost is
 unknown, not free.
 
@@ -1604,8 +1659,8 @@ Such a model is charged its price for each successful call, streamed or not:
 
 - Token counts are recorded and count toward a token budget, but are not
   priced.
-- A failed call (including a stream that errors or is abandoned) costs
-  nothing.
+- A failed call (including a stream that errors) costs nothing. A stream the
+  client abandons costs the flat amount, since the provider was answering it.
 - The budget reservation holds the flat amount, not a token estimate.
 - An answer that completes without usage, streamed or not, is charged the
   flat amount, so `stream_missing_usage_policy` does not apply.
@@ -1721,6 +1776,15 @@ file or environment, then to the built-in default.
 - `web_search_max_calls`: how many search and fetch calls one request may make
   together. Default 10. Once it is reached, later rounds no longer offer either
   tool, and a call past it within one round gets a tool error the model can
+  recover from.
+- `file_search_call_timeout`: how many seconds one call of the
+  [file search tool](vector-stores.md#the-file-search-tool) may take over all
+  the vector stores it searches, above 0 and at most 600. Default 60. When it
+  runs out, the model gets what the stores already searched found.
+- `file_search_max_calls`: how many file search calls one request may make, at
+  least 1. Default 10. It is separate from `web_search_max_calls`: changing one
+  does not change the other. Once it is reached, later rounds no longer offer
+  the tool, and a call past it within one round gets a tool error the model can
   recover from.
 
 A default that names no instance, set in the file or earlier at runtime, is treated
@@ -1875,12 +1939,14 @@ laptop.
 
 ## Mail
 
-Mail is optional. An invitation that is not emailed returns its accept link, and an invitee new
-to the deployment chooses a password on the page it opens, so members can join
-a deployment with no transport configured. Without mail, signup, email verification, and password
-reset are unavailable. A member who forgot their password gets back in through a password link an
-operator creates from the dashboard's Accounts page and shares with them, or by signing in with a
-provider where one is configured.
+Mail is optional, and what a deployment loses without it depends on how its people sign in. A
+password signup proves the address it claims by a message reaching that mailbox, so with no
+transport password signup, email verification and password reset are all unavailable. A trusted
+sign-in provider proves the address itself, so where one is configured an invited address, or any
+address at all where signup is open, still reaches an account. With neither mail nor a provider,
+the operator the first boot provisions is the only way in. A member who forgot their password gets
+back in through a password link an operator creates from the dashboard's Accounts page and shares
+with them, or by signing in with a provider where one is configured.
 
 SMTP needs the deployment's public URL, a host, and a sender:
 
@@ -1926,7 +1992,7 @@ anybody.
 No transport writes a message to the log, because a verification or invitation
 link is a bearer credential and a log is read by people the message was never
 addressed to. Use the development mail sink above instead. Test delivery from
-Settings or `POST /api/v1/settings/mail/test`.
+the Gateway page or `POST /api/v1/settings/mail/test`.
 
 Every outcome that depends on somebody receiving a message is decided by one
 question: whether a link reaches a mailbox. Where it does not, an invitation
@@ -1943,25 +2009,21 @@ An invitation link expires after `invitation_expiry_hours` (default `168`, seven
 days). What an inviter and an invitee see is in
 [Invitations](members.md#invitations).
 
-Invitation email is limited over any 24 hours, because it carries text an
-organization chose (its name, the inviter's name) from the deployment's own
-sender, and on a deployment where anyone can create an organization that would
-otherwise make it an open relay. Both limits are counted in `rate_limit_store`,
-so with Redis they hold across replicas, and `null` turns one off:
+Inviting is limited over any 24 hours, because an invitation sends email
+carrying text an organization chose (its name, the inviter's name) from the
+deployment's own sender, and on a deployment where anyone can create an
+organization that would otherwise make it an open relay. The limit is counted in `rate_limit_store`, so
+with Redis it holds across replicas, and `null` turns it off. Under the default `memory` store, and
+while a configured Redis is unreachable, each process counts its own, so a deployment of several
+replicas admits the limit once per replica:
 
 | Setting | Limits | Default |
 | --- | --- | --- |
-| `invitation_mail_limit_per_organization` | Invitation emails one organization sends | 250 |
-| `invitation_mail_limit_per_address` | Invitation emails one address receives, from every organization together | 5 |
+| `invitation_per_address_everywhere_per_day` | Invitations one address may be sent in 24 hours, from every organization together | 5 |
 
-An invitation over a limit is still created, and its link is returned to share
-by hand, as when mail is off: the link costs the deployment nothing, and
-refusing would stop a legitimate admin partway through a bulk invite.
-
-An invitation link can set its invitee's first password, which is what lets
-somebody in on a deployment with no mail and no provider sign-in: the link is
-shared by hand. Without one, a new address waits for an operator's password
-link.
+A request over the limit is refused and no invitation is created, so neither one
+organization re-inviting an address nor several organizations together can flood
+it.
 
 ## Signup
 
@@ -2056,9 +2118,10 @@ privacy_url: "https://example.com/privacy"
 ```
 
 Each is independent. Unset, the Terms of service row is absent and the Data &
-Privacy row stays disabled. Wherever a page asks for the terms (signup, an
-invitation, a first password, a provider sign-in), the box links the privacy
-policy beside them when `privacy_url` is set too.
+Privacy row stays disabled. Wherever a page carries the notice that pressing
+its button accepts the terms (signup, an invitation, a first password, a
+provider sign-in), the notice links the privacy policy beside them when
+`privacy_url` is set too.
 `GET /api/v1/bootstrap` publishes both addresses unauthenticated, so a URL
 carrying a credential is refused at startup; the same check covers `docs_url`
 and `site_url`.
@@ -2154,7 +2217,7 @@ ID, never its email.
 
 To turn Contact on, set `feedback_enabled: true` in YAML or
 `OTARI_FEEDBACK_ENABLED=true`, then restart. Off, the endpoint is not mounted
-and the Contact entry is hidden. This setting is visible in Settings but cannot
+and the Contact entry is hidden. This setting is visible on the Gateway page but cannot
 be changed there at runtime.
 
 Each signed-in person (and the master key) can send five messages every ten

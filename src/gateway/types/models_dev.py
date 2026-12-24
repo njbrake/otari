@@ -18,7 +18,6 @@ snapshot is cut with the same rules as every snapshot the gateway stores.
 """
 
 import math
-import re
 import sys
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import MISSING, dataclass, field, fields, is_dataclass
@@ -167,13 +166,13 @@ def models_dev_provider_ids(provider_type: str) -> tuple[str, ...]:
 # lists a model as ``vendor/model`` (``vendor:model`` in a selector), and
 # models.dev knows that model under the vendor's own provider id.
 OTARI_PROVIDER_TYPE = "otari"
-_OTARI_MODEL_ID = re.compile(r"([^/:]+)[/:](.+)")
 
 
 def otari_vendor_model(model_id: str) -> tuple[str, str] | None:
     """The ``(vendor, model)`` another Otari's ``vendor/model`` id names, or ``None`` for an id with no vendor."""
-    split = _OTARI_MODEL_ID.fullmatch(model_id)
-    return None if split is None else (split.group(1), split.group(2))
+    vendor = model_id.partition("/")[0].partition(":")[0]
+    model = model_id[len(vendor) + 1 :]
+    return (vendor, model) if vendor and model else None
 
 
 @dataclass(frozen=True, slots=True)

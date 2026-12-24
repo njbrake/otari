@@ -11,6 +11,7 @@ import { ErrorBanner } from "@/design-system/feedback/ErrorBanner"
 import { InfoBanner } from "@/design-system/feedback/InfoBanner"
 import { Chip } from "@/design-system/indicators/Chip"
 import { Dot } from "@/design-system/indicators/Dot"
+import { PageStack } from "@/design-system/layout/PageStack"
 import { TableScrollFrame } from "@/design-system/layout/TableScrollFrame"
 import { canManage, canManageWorkspace } from "@/features/organization/roles"
 import { McpCatalogDialog } from "@/features/tools/McpCatalogDialog"
@@ -163,11 +164,6 @@ function PersonalConnectionsCell({
 export function WorkspaceMcpServersCard() {
   const { selected, isLoading: workspaceLoading } = useSelectedWorkspace()
   const context = useOrganizationContext()
-  // The client half of the *write* gate the service enforces. The list is a
-  // member read now (otari-ai#1942): these servers act on every request the
-  // member sends through the workspace, and the token was never in the rows,
-  // so any member who can see the workspace reads the table and only an owner
-  // or admin gets the affordances that change it.
   const manages = canManageWorkspace(context.data, selected?.role)
   // An organization owner or admin may add a server for every workspace
   // instead, which the add form and the catalog ask them.
@@ -213,7 +209,7 @@ export function WorkspaceMcpServersCard() {
       <section className="flex flex-col gap-2">
         <InfoBanner>
           {workspaceLoading
-            ? "Reading the workspaces you belong to."
+            ? "Loading workspaces…"
             : "MCP servers belong to a workspace. Ask an owner or admin to add you to one."}
         </InfoBanner>
       </section>
@@ -399,10 +395,14 @@ export function WorkspaceMcpServersCard() {
   ) : null
 
   return (
-    <section className="flex flex-col gap-2">
-      {addButton ? <div className="flex justify-end">{addButton}</div> : null}
-      {manages && (workspace.data || workspace.isPending) ? (
-        <WorkspaceRequestMcpServers workspace={workspace.data} />
+    <PageStack>
+      {manages ? (
+        <div className="otari-page-intro flex flex-col gap-2 pb-3">
+          <div className="flex justify-end">{addButton}</div>
+          {workspace.data || workspace.isPending ? (
+            <WorkspaceRequestMcpServers workspace={workspace.data} />
+          ) : null}
+        </div>
       ) : null}
 
       <McpConnectionNoticeBanner />
@@ -507,6 +507,6 @@ export function WorkspaceMcpServersCard() {
           )
         }}
       />
-    </section>
+    </PageStack>
   )
 }

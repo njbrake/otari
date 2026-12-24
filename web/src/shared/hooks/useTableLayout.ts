@@ -20,6 +20,8 @@ import {
 /** How long after the last change a layout is saved, so a drag sends one write and not one per frame. */
 export const TABLE_LAYOUT_SAVE_DELAY_MS = 500
 
+const NONE_HIDDEN: readonly string[] = []
+
 /**
  * A table's column layout, kept on the server for the signed-in person under
  * `key`, so it follows them to another browser.
@@ -31,10 +33,14 @@ export const TABLE_LAYOUT_SAVE_DELAY_MS = 500
  * it fails, the table has its defaults and is never held back for it. A failed
  * write is not reported: the layout stays applied in this tab, and the next
  * change writes it again.
+ *
+ * `defaultHidden` applies only until the person saves a layout, and the first
+ * change saves it with theirs. Give it a stable identity.
  */
 export function useTableLayout(
   key: PreferenceKey,
   columns: readonly TableLayoutColumn[],
+  defaultHidden: readonly string[] = NONE_HIDDEN,
 ) {
   const queryClient = useQueryClient()
   const queryKey = preferenceKey(key)
@@ -43,8 +49,8 @@ export function useTableLayout(
   // Memoized because the table identity-checks what it is given: a fresh
   // object each render would rebuild every row.
   const layout = useMemo(
-    () => readTableLayout(storedValue, columns),
-    [storedValue, columns],
+    () => readTableLayout(storedValue, columns, defaultHidden),
+    [storedValue, columns, defaultHidden],
   )
   const pending = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
@@ -84,7 +90,7 @@ export function useTableLayout(
   return {
     widths: layout.widths,
     hidden: layout.hidden,
-    isCustomized: isCustomLayout(layout),
+    isCustomized: isCustomLayout(layout, defaultHidden),
     /** Keep the widths a drag left, beside those of the columns it did not reach. */
     resize: (widths: Record<string, number>) =>
       apply({

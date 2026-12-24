@@ -37,8 +37,21 @@ from gateway.models.tools import (
     WorkspaceMcpServerGrant,
 )
 from gateway.models.traces import Trace
-from gateway.models.usage import AgentTelemetry, AgentTelemetryUserBarrier, UsageLog
+from gateway.models.usage import (
+    AgentTelemetry,
+    AgentTelemetryUserBarrier,
+    UsageLog,
+    UsageTaskBudget,
+    UsageTaskContext,
+)
 from gateway.models.users import User
+from gateway.models.vector_stores import (
+    ForgottenVectorStore,
+    VectorStore,
+    VectorStoreFile,
+    VectorStoreJob,
+    VectorStoreLeftover,
+)
 from gateway.services.tenancy.provisioning_service import DEFAULT_WORKSPACE_NAME
 from gateway.services.tools import _user_merge as user_merge_listeners
 
@@ -404,10 +417,41 @@ def _seed_every_reference(session: Session, workspace_id: uuid.UUID, user_id: st
                 last_activity_at=now,
             ),
             User(user_id="end-merge", parent_user_id=user_id, external_id="customer-merge"),
+            UsageTaskContext(
+                workspace_id=workspace_id,
+                trace_id="trace-merge",
+                observed_at=now,
+                user_id=user_id,
+                repo="acme/site",
+                branch="fix",
+            ),
+            _task_budget(workspace_id, user_id, "fix", "5"),
+            VectorStore(
+                id="vs_merge",
+                workspace_id=workspace_id,
+                created_by=user_id,
+                collection_name="merge",
+                embedding_model="openai:text-embedding-3-small",
+            ),
+            VectorStoreJob(
+                vector_store_id="vs_merge", kind="reindex_store", workspace_id=workspace_id, user_id=user_id
+            ),
         ]
+    )
+    session.flush()
+    session.add(
+        VectorStoreFile(
+            vector_store_id="vs_merge", file_id="file-merge", attached_by=user_id, chunking_strategy={"type": "auto"}
+        )
     )
     session.commit()
     return server.id
+
+
+def _task_budget(workspace_id: uuid.UUID, user_id: str, branch: str, limit: str) -> UsageTaskBudget:
+    return UsageTaskBudget(
+        workspace_id=workspace_id, user_id=user_id, repo="acme/site", branch=branch, limit_usd=Decimal(limit)
+    )
 
 
 def _referencing_columns(session: Session) -> set[tuple[str, str]]:
@@ -463,6 +507,57 @@ def test_every_table_that_references_a_user_is_moved(
         if ref[0] != "agent_telemetry_user_barriers":
             assert after[ref] >= count, ref
     assert response.json()["moved"] == {**preview["moved"], "agent_telemetry": preview["moved"]["agent_telemetry"]}
+
+
+def test_a_merge_keeps_the_branch_budget_the_target_set_itself(
+    client: TestClient, master_key_header: dict[str, str], db_session_factory: Callable[[], Session], world: _World
+) -> None:
+    _add(
+        db_session_factory,
+        _task_budget(world.workspace_id, LEGACY, "both", "5"),
+        _task_budget(world.workspace_id, LEGACY, "theirs", "7"),
+        _task_budget(world.workspace_id, world.account, "both", "9"),
+    )
+
+    preview = _merge(client, master_key_header, target=world.account, source=LEGACY, preview=True).json()
+    response = _merge(client, master_key_header, target=world.account, source=LEGACY)
+    assert response.status_code == status.HTTP_200_OK, response.text
+
+    assert preview["moved"]["usage_task_budgets"] == response.json()["moved"]["usage_task_budgets"] == 1
+    with db_session_factory() as session:
+        kept = {(row.user_id, row.branch, row.limit_usd) for row in session.scalars(select(UsageTaskBudget))}
+    assert kept == {(world.account, "both", Decimal(9)), (world.account, "theirs", Decimal(7))}
+
+
+def test_a_merge_moves_the_private_store_a_source_forgot_or_removed(
+    client: TestClient, master_key_header: dict[str, str], db_session_factory: Callable[[], Session], world: _World
+) -> None:
+    """The record names its creator without a foreign key, so the check over every reference does not see it."""
+    _add(
+        db_session_factory,
+        ForgottenVectorStore(
+            workspace_id=world.workspace_id,
+            vector_store_id="vs_gone",
+            provider="qdrant",
+            collection_names=["gone"],
+            forgotten_by="admin",
+            created_by=LEGACY,
+        ),
+        VectorStoreLeftover(
+            workspace_id=world.workspace_id,
+            vector_store_id="vs_removed",
+            provider="qdrant",
+            collection_names=["removed"],
+            created_by=LEGACY,
+        ),
+    )
+
+    response = _merge(client, master_key_header, target=world.account, source=LEGACY)
+    assert response.status_code == status.HTTP_200_OK, response.text
+
+    with db_session_factory() as session:
+        assert session.scalars(select(ForgottenVectorStore.created_by)).all() == [world.account]
+        assert session.scalars(select(VectorStoreLeftover.created_by)).all() == [world.account]
 
 
 def test_moved_usage_marks_its_hours_for_the_rollups_to_rebuild(
@@ -794,6 +889,36 @@ def test_rows_in_another_organizations_workspace_refuse_the_merge(
         {"w": elsewhere.id},
     ).scalars()
     assert set(moved) == {LEGACY}
+
+
+@pytest.mark.parametrize("is_deleted", [False, True])
+def test_a_removal_elsewhere_refuses_the_merge_only_while_its_workspace_exists(
+    client: TestClient, master_key_header: dict[str, str], db_session: Session, world: _World, is_deleted: bool
+) -> None:
+    other = Organization(name="Other", slug="other")
+    db_session.add(other)
+    db_session.commit()
+    elsewhere = Workspace(name="Other one", organization_id=other.id)
+    db_session.add(elsewhere)
+    db_session.commit()
+    records = {"workspace_id": elsewhere.id, "provider": "qdrant", "collection_names": ["c"], "created_by": LEGACY}
+    db_session.add(VectorStoreLeftover(vector_store_id="vs_removed", **records))
+    db_session.add(ForgottenVectorStore(vector_store_id="vs_gone", forgotten_by="admin", **records))
+    db_session.commit()
+    if is_deleted:
+        db_session.delete(elsewhere)
+        db_session.commit()
+
+    response = _merge(client, master_key_header, target=world.account, source=LEGACY, preview=True)
+
+    if is_deleted:
+        assert response.status_code == status.HTTP_200_OK, response.text
+        moved = response.json()["moved"]
+        assert moved["vector_store_leftovers"] == moved["forgotten_vector_stores"] == 1
+    else:
+        assert response.status_code == status.HTTP_409_CONFLICT, response.text
+        for table in ("vector_store_leftovers", "forgotten_vector_stores"):
+            assert table in response.json()["detail"], table
 
 
 def test_an_end_user_another_organization_bills_refuses_the_merge(
