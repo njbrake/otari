@@ -5,7 +5,7 @@ from collections.abc import Collection, Mapping
 
 from gateway.core.unit_of_work import UnitOfWork
 from gateway.repositories.vector_stores import VectorStoreRepositories
-from gateway.services.tenancy import workspace_organizations
+from gateway.services.tenancy import existing_workspaces
 
 
 class VectorStoreUserMergeListener:
@@ -27,17 +27,15 @@ class VectorStoreUserMergeListener:
         """The tables holding a row of ``user_id`` in a workspace other than these."""
         attached_to = await self._files.stores_with_files_of([user_id])
         # Leftovers and forgotten records outlive their workspace, and one that is gone is no organization's.
-        others = set(await workspace_organizations(self._uow)) - set(workspace_ids)
+        removed_from = await self._leftovers.workspaces_naming_user(user_id, column="created_by")
+        forgotten_in = await self._forgotten.workspaces_naming_user(user_id, column="created_by")
+        others = await existing_workspaces(self._uow, (removed_from | forgotten_in) - set(workspace_ids))
         found = {
             "vector_stores": await self._stores.has_user_rows_outside(user_id, workspace_ids, column="created_by"),
             "vector_store_files": await self._stores.any_outside(attached_to, workspace_ids),
             "vector_store_jobs": await self._jobs.has_user_rows_outside(user_id, workspace_ids),
-            "vector_store_leftovers": not others.isdisjoint(
-                await self._leftovers.workspaces_naming_user(user_id, column="created_by")
-            ),
-            "forgotten_vector_stores": not others.isdisjoint(
-                await self._forgotten.workspaces_naming_user(user_id, column="created_by")
-            ),
+            "vector_store_leftovers": not others.isdisjoint(removed_from),
+            "forgotten_vector_stores": not others.isdisjoint(forgotten_in),
         }
         return [name for name, outside in found.items() if outside]
 

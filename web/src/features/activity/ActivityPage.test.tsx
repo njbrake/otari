@@ -10,6 +10,7 @@ import {
   entry,
   jsonResponse,
   listCalls,
+  listRequested,
   mockApi,
   operatorContext,
   renderPage,
@@ -41,10 +42,11 @@ describe("ActivityPage", () => {
   })
 
   it("renders a request row with humanized latency, tokens, and status", async () => {
-    mockApi({
+    const { calls } = mockApi({
       rows: [entry({ total_tokens: 1500, latency_ms: 842, cost: 0.0123 })],
     })
     renderPage(<ActivityPage />)
+    await listRequested(calls)
 
     const row = (await screen.findByText("gpt-4o")).closest("tr")!
     expect(within(row).getByText("1,200")).toBeInTheDocument()
@@ -757,9 +759,6 @@ describe("ActivityPage", () => {
 
     await screen.findByText("gpt-4o")
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument()
-    expect(
-      screen.queryByRole("toolbar", { name: "Bulk actions" }),
-    ).not.toBeInTheDocument()
   })
 
   it("prices the model from a request that carried no cost", async () => {

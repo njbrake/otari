@@ -1,7 +1,7 @@
 /**
- * What a member's or viewer's Home says, as pure functions over what the page
- * read: the limit figure and the Needs attention band. Every input is a read
- * the server gives anyone in the organization; nothing here needs an owner's.
+ * What a member's or viewer's Home says about their limit and keys, as pure
+ * functions over what the page read. Every input is a read the server gives
+ * anyone in the organization; nothing here needs an owner's.
  */
 
 import type {

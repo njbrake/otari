@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Never
 
-from sqlalchemy import Select, Update, case, select, update
+from sqlalchemy import Select, Update, case, inspect, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,6 +24,12 @@ class KeyPlacement:
     workspace_id: uuid.UUID
     user_id: str | None
     allowed_models: list[str] | None
+
+
+def detached_copy(api_key: APIKey, *, allowed_models: list[str] | None) -> APIKey:
+    """A copy no session tracks, so a rollback of the session that loaded the key cannot expire it."""
+    values = {column.key: getattr(api_key, column.key) for column in inspect(APIKey).mapper.column_attrs}
+    return APIKey(**{**values, "allowed_models": allowed_models})
 
 
 class ApiKeyRepository(BaseRepository[APIKey, Never, Never]):
@@ -239,17 +245,15 @@ class ApiKeyRepository(BaseRepository[APIKey, Never, Never]):
         result = await self.db.execute(select(APIKey).where(APIKey.key_hash == key_hash))
         return result.scalar_one_or_none()
 
-    async def touch_last_used(self, key_id: str, when: datetime) -> None:
-        """Record that the key ``key_id`` was used at ``when``, unless another transaction holds its row.
+    async def touch_last_used(self, key_id: str, key_hash: str, when: datetime) -> None:
+        """Record that the key was used at ``when``, unless another transaction holds its row.
 
-        Every request on a key whose stamp is stale makes this same write, so a
-        locked row is skipped rather than queued on: queued, each write held up
-        its request's authentication for as long as the database took to commit
-        the write ahead of it.
+        Every worker with a stale stamp makes this same write, so a locked row is skipped rather than queued on.
+        Matching the hash keeps a bump that lands after a rotation from marking the new secret used.
         """
         unlocked = (
             select(APIKey.id)
-            .where(APIKey.id == key_id)
+            .where(APIKey.id == key_id, APIKey.key_hash == key_hash)
             .with_for_update(skip_locked=True, key_share=True)
             .scalar_subquery()
         )

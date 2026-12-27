@@ -1,13 +1,13 @@
 """Every write flushes and never commits; the commit boundary stays with the service."""
 
 import uuid
-from collections.abc import Collection
+from collections.abc import Callable, Collection
 from typing import Any, Generic, TypeVar, cast
 
 from pydantic import BaseModel
-from sqlalchemy import CursorResult, and_, delete, func, literal, select, update
+from sqlalchemy import CursorResult, and_, delete, event, func, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased, class_mapper
+from sqlalchemy.orm import Session, SessionTransaction, aliased, class_mapper
 
 from gateway.core.unit_of_work import UnitOfWork, session_for
 
@@ -142,6 +142,33 @@ class BaseRepository(Generic[ModelType, CreateSchemaType, UpdateSchemaType]):
             .execution_options(synchronize_session=False)
         )
         return cast("CursorResult[Any]", result).rowcount or 0
+
+    def after_commit(self, callback: Callable[[], None]) -> None:
+        """SQLAlchemy fires commit and rollback events for savepoints too, so each is narrowed to
+        the outermost transaction the callback was registered in.
+        """
+        session = self.db.sync_session
+        scope = session.get_nested_transaction() or session.get_transaction()
+        settled = False
+
+        def committed(committing: Session) -> None:
+            nonlocal settled
+            if settled or committing.get_nested_transaction() is not None:
+                return
+            settled = True
+            callback()
+
+        def rolled_back(_session: Session, previous: SessionTransaction) -> None:
+            nonlocal settled
+            transaction = scope
+            while transaction is not None:
+                if transaction is previous:
+                    settled = True
+                    return
+                transaction = transaction.parent
+
+        event.listen(session, "after_commit", committed)
+        event.listen(session, "after_soft_rollback", rolled_back)
 
 
 __all__ = ["BaseRepository"]

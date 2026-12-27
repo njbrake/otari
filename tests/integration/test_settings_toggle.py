@@ -1,7 +1,7 @@
 """Tests for the writable runtime settings endpoint (PATCH /api/v1/settings)."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import Generator
 from decimal import Decimal
 
 import pytest
@@ -9,7 +9,7 @@ from any_llm.types.model import Model
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from gateway.core.config import API_ROOT, GatewayConfig
 from gateway.core.database import get_db
@@ -21,7 +21,7 @@ from gateway.services.providers import HostedProviderService
 from gateway.services.runtime_settings_service import stage_override
 from gateway.services.secret_box import generate_secret_key
 
-from .conftest import _run_alembic_migrations, _to_async_url
+from .conftest import _run_alembic_migrations, _to_async_url, build_async_session_override
 
 
 @pytest.fixture(autouse=True)
@@ -48,25 +48,14 @@ def _isolate_runtime_settings(postgres_url: str) -> Generator[None]:
 
 def _make_client(config: GatewayConfig) -> Generator[TestClient]:
     _run_alembic_migrations(config.database_url)
-    async_engine = create_async_engine(_to_async_url(config.database_url), pool_pre_ping=True)
-    async_session_factory = async_sessionmaker(async_engine, expire_on_commit=False)
     app = create_app(config)
-
-    async def override_get_db() -> AsyncGenerator[AsyncSession, None]:
-        async with async_session_factory() as session:
-            yield session
-
+    override_get_db, dispose_override = build_async_session_override(config.database_url)
     app.dependency_overrides[get_db] = override_get_db
     try:
         with TestClient(app) as client:
             yield client
     finally:
-        try:
-            asyncio.run(async_engine.dispose())
-        except RuntimeError:
-            loop = asyncio.new_event_loop()
-            loop.run_until_complete(async_engine.dispose())
-            loop.close()
+        dispose_override()
 
 
 def _config(postgres_url: str) -> GatewayConfig:
