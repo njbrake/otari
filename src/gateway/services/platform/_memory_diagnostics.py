@@ -243,6 +243,7 @@ class MemoryDiagnosticsService:
             tracing = tracemalloc.is_tracing()
             traced = self._trace(limit, reset_baseline) if tracing else None
             types = top_types(gc.get_objects(), limit)
+            frozen_objects = gc.get_freeze_count()
 
             return MemoryDiagnostics(
                 rss_bytes=rss_bytes,
@@ -253,6 +254,7 @@ class MemoryDiagnosticsService:
                 allocated_blocks=allocated_blocks,
                 gc_count=gc_count,
                 top_types=types,
+                frozen_objects=frozen_objects,
                 tracemalloc=traced,
                 tracemalloc_hint=None if tracing else _TRACEMALLOC_HINT,
                 trim=_trim(libc) if trim and allocator == "glibc" else None,

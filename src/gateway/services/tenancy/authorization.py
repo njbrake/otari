@@ -22,8 +22,14 @@ from gateway.repositories.tenancy import (
 from gateway.services.tenancy.organization_service import OrganizationService
 
 
-async def workspace_organizations(db: AsyncSession | UnitOfWork) -> dict[uuid.UUID, uuid.UUID]:
-    return await WorkspaceRepository(db).list_workspace_organizations()
+async def workspace_organizations(
+    db: AsyncSession | UnitOfWork, organization_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, uuid.UUID]:
+    return await WorkspaceRepository(db).list_workspace_organizations(organization_ids)
+
+
+async def existing_workspaces(db: AsyncSession | UnitOfWork, workspace_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
+    return {workspace.id for workspace in await WorkspaceRepository(db).get_by_ids(workspace_ids)}
 
 
 async def lock_organization_settings(uow: UnitOfWork, organization_id: uuid.UUID) -> None:
@@ -290,6 +296,7 @@ async def resolve_visible_workspace_scope(
 
 
 __all__ = [
+    "existing_workspaces",
     "workspace_organizations",
     "lock_organization_settings",
     "VisibleWorkspaceScope",

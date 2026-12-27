@@ -151,7 +151,7 @@ import { useElementWidth } from "@/shared/hooks/useElementWidth"
 import { rememberPeriod } from "./rememberedPeriod"
 
 /** Rows shown before the rest folds behind "Show all". */
-const TOP_ROWS = 5
+export const TOP_ROWS = 5
 
 /** The cuts in the order the picker lists them; Workspaces only where there are several. */
 const CUT_ORDER: HomeCut[] = [

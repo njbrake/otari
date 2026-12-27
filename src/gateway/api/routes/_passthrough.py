@@ -60,6 +60,7 @@ from gateway.core.error_codes import (
     PROVIDER_CREDENTIAL_REJECTED,
     PROVIDER_FILTERED,
     PROVIDER_NOT_CONFIGURED,
+    UNSUPPORTED_ENDPOINT,
     USER_MISMATCH,
     RefusalException,
     body_fields_of,
@@ -103,7 +104,7 @@ from gateway.services.budgets import (
     refund_reservation,
     reserve_budget,
 )
-from gateway.services.catalog import hide_alias_target
+from gateway.services.catalog import EndpointCapability, hide_alias_target, provider_supports, unsupported_detail
 from gateway.services.inference import (
     DecisionProvider,
     DecisionProviderError,
@@ -399,6 +400,7 @@ async def run_passthrough(
     on_served: Callable[[PassthroughOutcome[ResultT]], Awaitable[None]] | None = None,
     rate_limit_checked: bool = False,
     within_request: str | None = None,
+    capability: EndpointCapability | None = None,
 ) -> PassthroughOutcome[ResultT]:
     """``enforce_require_pricing`` is honored only on the resolve-first path; a
     ``reserve_before_resolve`` route skips the gate and serves unpriced.
@@ -409,6 +411,9 @@ async def run_passthrough(
     ``within_request`` is the id of the request this call is a side call of (a
     gateway tool's): its rows join that request's group, and it neither answers
     under an id of its own nor registers as in flight, since that request does both.
+
+    ``capability`` is what the endpoint needs of a provider: a catalog id lands on an offering that
+    has it, and a provider without it is refused.
     """
     request_id = within_request or str(uuid.uuid4())
     if within_request is None:
@@ -582,6 +587,17 @@ async def run_passthrough(
             ) from exc
         if served is None:
             return None
+        if capability is not None and not provider_supports(served.provider, capability):
+            # The upstream a hosted credential names may lack what the provider asked for has.
+            raise await run_to_completion(
+                _refuse(
+                    reservation,
+                    served,
+                    status.HTTP_400_BAD_REQUEST,
+                    unsupported_detail(served.provider, capability, alias=served.alias),
+                    **error_headers(UNSUPPORTED_ENDPOINT),
+                )
+            )
         try:
             charge = await admit_deployment_paid(
                 billing_port_on(raw_request, db),
@@ -688,6 +704,62 @@ async def run_passthrough(
     # The gate found no rate and the hosted lookup that could have answered failed, so the hosted
     # dispatch answers.
     pricing_refusal_deferred = False
+    # Read before the model resolves, so an endpoint's capability picks among the offerings the key may use.
+    key_allowlist = await resolve_request_allowlist(db, api_key)
+
+    async def _serving(resolved: ResolvedProvider) -> ResolvedProvider | None:
+        """The upstream a hosted credential serves ``resolved`` on, which may implement what its name does
+        not. None when the lookup failed, which the dispatch after this answers with its own status.
+        """
+        try:
+            served = await serve_on_hosted_provider(
+                config,
+                model_provider_port_on(raw_request, db),
+                resolved,
+                organization_id=organization_id,
+                workspace_id=workspace_id,
+                country_gate=country_gate,
+            )
+        except asyncio.CancelledError:
+            raise
+        except (HostedAccessDeniedError, CountryNotServedError, UnknownHostedUpstreamError):
+            return None
+        except DATABASE_ERRORS:
+            # Rolling back expires the key this request still reads, so the request ends here.
+            await db.rollback()
+            raise
+        except Exception:
+            return None
+        return resolved if served is None else served
+
+    async def _refuse_unsupported(resolved: ResolvedProvider, reservation: ReservationHandle) -> None:
+        """The allow-list's own 403 comes first for an offering the key may not use."""
+        if capability is None or provider_supports(resolved.provider, capability):
+            return
+        if not is_model_allowed(key_allowlist, f"{resolved.instance}:{resolved.model}"):
+            return
+        try:
+            serving = await _serving(resolved)
+        except asyncio.CancelledError:
+            await run_to_completion(refund_reservation(db, reservation))
+            raise
+        except DATABASE_ERRORS:
+            await run_to_completion(refund_reservation(db, reservation))
+            raise
+        if serving is None or provider_supports(serving.provider, capability):
+            return
+        resolved = serving
+        # Shielded, so a request canceled during the refusal still gives its reservation back.
+        raise await run_to_completion(
+            _refuse(
+                reservation,
+                resolved,
+                status.HTTP_400_BAD_REQUEST,
+                unsupported_detail(resolved.provider, capability, alias=resolved.alias),
+                **error_headers(UNSUPPORTED_ENDPOINT),
+            )
+        )
+
     if reserve_before_resolve:
         reservation = await _reserve(
             estimate(None) if estimate else ZERO,
@@ -697,7 +769,9 @@ async def run_passthrough(
         # The reservation is already held, so refund it before mapping an unresolvable selector to
         # 400.
         try:
-            resolved = resolve_provider_selector(config, model, user_id, workspace_id=workspace_id)
+            resolved = resolve_provider_selector(
+                config, model, user_id, workspace_id=workspace_id, capability=capability, allowlist=key_allowlist
+            )
         except (ValueError, AnyLLMError) as exc:
             await refund_reservation(db, reservation)
             detail = unresolvable_selector_detail(config, model, user_id, workspace_id=workspace_id)
@@ -709,6 +783,7 @@ async def run_passthrough(
                 error_code=INVALID_MODEL,
             )
             _raise_for_unresolvable_model(model, exc, detail=detail)
+        await _refuse_unsupported(resolved, reservation)
         if lookup_pricing:
             # The reservation is already held, so a failed lookup must refund before propagating.
             try:
@@ -728,7 +803,9 @@ async def run_passthrough(
             pricing = found_pricing.pricing if found_pricing is not None else None
     else:
         try:
-            resolved = resolve_provider_selector(config, model, user_id, workspace_id=workspace_id)
+            resolved = resolve_provider_selector(
+                config, model, user_id, workspace_id=workspace_id, capability=capability, allowlist=key_allowlist
+            )
         except (ValueError, AnyLLMError) as exc:
             detail = unresolvable_selector_detail(config, model, user_id, workspace_id=workspace_id)
             await _log_rejection(
@@ -755,6 +832,7 @@ async def run_passthrough(
             row_model=resolved.model,
             row_provider=resolved.instance,
         )
+        await _refuse_unsupported(resolved, reservation)
         # A budget-exempt key is never debited, so the require_pricing gate does not apply and the
         # call logs cost=null when unpriced.
         if (
@@ -782,9 +860,9 @@ async def run_passthrough(
                 if not _can_price(hosted_rate, billing):
                     raise await _refuse_unpriced(resolved, reservation, pricing)
 
-    # The reservation is already taken, so refund before rejecting.
-    key_allowlist = await resolve_request_allowlist(db, api_key)
-    if key_allowlist is not None and not is_model_allowed(key_allowlist, f"{resolved.instance}:{resolved.model}"):
+    # The reservation is already taken, so refund before rejecting. Read again: routing used the list from
+    # before the reservation, and a narrowing committed since must still refuse.
+    if not is_model_allowed(await resolve_request_allowlist(db, api_key), f"{resolved.instance}:{resolved.model}"):
         await refund_reservation(db, reservation)
         not_allowed_detail = model_not_allowed_detail(model)
         await _log_rejection(

@@ -5,7 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { ActivityPage } from "@/features/activity/ActivityPage"
 import { API_ROOT } from "@/shared/api/client"
-import { entry, listCalls, mockApi, renderPage, TEAM } from "@/tests/activity"
+import {
+  entry,
+  listCalls,
+  listRequested,
+  mockApi,
+  renderPage,
+  TEAM,
+} from "@/tests/activity"
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -16,7 +23,7 @@ describe("ActivityPage filter serialization", () => {
     // The list, count, and timeline must all carry the active tool filter.
     const { calls } = mockApi({ rows: [entry()] })
     renderPage(<ActivityPage />, "/activity?tool=web_search&range=24h")
-
+    await listRequested(calls)
     await screen.findByText("gpt-4o")
     const requested = calls.map((c) => c.url)
     for (const path of [

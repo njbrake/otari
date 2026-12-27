@@ -4,6 +4,7 @@ package, so a name from that ring breaks imports.
 
 from gateway.services.tenancy.authorization import (
     VisibleWorkspaces,
+    existing_workspaces,
     resolve_visible_workspace_scope,
     workspace_organizations,
 )
@@ -55,5 +56,6 @@ __all__ = [
     "update_avatar_face",
     "update_full_name",
     "update_ip_consent",
+    "existing_workspaces",
     "workspace_organizations",
 ]

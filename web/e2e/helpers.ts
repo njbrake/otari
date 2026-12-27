@@ -284,9 +284,9 @@ export async function expectOk(
 
 // ---------- invitations ----------
 
-// Mailpit's API, on the port docker-compose.yml's `mail` profile maps and the
-// workflow's service container publishes.
-const INBOX = "http://127.0.0.1:8025/api/v1"
+// Mailpit's API, on the port docker-compose.yml's `mail` profile maps unless the
+// environment says where it is.
+const INBOX = `${process.env.E2E_MAILPIT_URL ?? "http://127.0.0.1:8025"}/api/v1`
 
 // The send is a background poll every 30 seconds that sleeps before its first
 // step (POLL_SECONDS in src/gateway/services/organizations/_delivery.py), so a
@@ -574,7 +574,7 @@ export function tableRows(page: Page, ariaLabel: string): Locator {
 
 // ---------- stat tiles ----------
 
-// A StatCard renders its label and its value as sibling spans with no
+// A stat tile renders its label and its value as sibling spans with no
 // programmatic association between them, so the value is reached through the
 // label. Scoped to `within` where a bare label would also match a table column
 // header of the same name (Usage has both a "Requests" tile and a "Requests"

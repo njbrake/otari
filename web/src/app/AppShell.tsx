@@ -37,6 +37,7 @@ import {
 // Seams by their `@/…` specifiers, never relatively: those are the alias keys.
 import { MobileWalletNavSlot } from "@/app/nav/overlayMobileWalletSlot"
 import { SidebarFooterSlot } from "@/app/nav/overlaySidebarFooterSlot"
+import { PageWarmer, useWarmChunks, useWarmRow } from "@/app/nav/PageWarmer"
 import {
   DEPLOYMENT_NAV_SECTIONS,
   DRAWER_NAV_SECTIONS,
@@ -254,9 +255,11 @@ function NavRowLink({
   onNavigate: () => void
 }) {
   const recordNavigation = useRecordNavigation()
+  const warmRow = useWarmRow(to, isActive)
 
   return (
     <Link
+      {...warmRow}
       to={to}
       params={params}
       search={search}
@@ -538,7 +541,9 @@ export function AppShell() {
       <PostSignInGate>
         {/* The Create API key dialog, opened from any page that offers a key. */}
         <CreateKeyHost>
-          <AppShellChrome />
+          <PageWarmer>
+            <AppShellChrome />
+          </PageWarmer>
         </CreateKeyHost>
       </PostSignInGate>
     </EntitlementResolver>
@@ -721,6 +726,12 @@ function AppShellChrome() {
     DEPLOYMENT_NAV_SECTIONS,
     isRowShown,
   ).flatMap(({ items }) => items)
+  useWarmChunks(
+    (showSettingsRail
+      ? [...organizationItems, ...deploymentItems]
+      : workspaceSections.flatMap(({ items }) => items)
+    ).map(({ to }) => to),
+  )
 
   // Track the mobile breakpoint so the sidebar can render as an off-canvas
   // drawer below it and as the fixed-width rail above it. Closing the drawer when
@@ -997,26 +1008,7 @@ function AppShellChrome() {
       <div
         ref={rowRef}
         className="relative flex min-h-0 flex-1"
-        // What the rail costs the content beside it, for a `position: fixed`
-        // overlay that has to center on that content rather than on the
-        // viewport. `main` carries `container-type: inline-size`, which does not
-        // make it a containing block for a fixed descendant (measured: a fixed
-        // probe inside it lands at x=0 while `main` starts at 264), so the
-        // offset has to be published rather than inherited from the box.
-        // `globals.css` turns it into `--rail-width`.
-        //
-        // Three states rather than two, and `drawer` is the reason: below `md`
-        // the rail is off-canvas and costs the content nothing, which is neither
-        // of the other two. Keying this on `collapsed` alone would let the
-        // attribute read "collapsed" while the rail was a drawer, and the only
-        // thing making that harmless is that the stylesheet's non-zero values
-        // sit inside a `md` media query. That would make the attribute and the
-        // media query each other's precondition, with nothing in either file
-        // saying so, and it would break the first time somebody lifted those
-        // declarations out. Saying which of the three it is keeps each end
-        // correct on its own.
-        data-rail={isMobile ? "drawer" : collapsed ? "collapsed" : "expanded"}
-        // The expanded width, for the rail below and for `--rail-width`.
+        // The expanded width, for the rail below.
         style={
           {
             "--rail-expanded-width": `${sidebarWidth}px`,
