@@ -4,8 +4,8 @@ import type { NavPath } from "@/app/nav/types"
 /**
  * Each page's own query hooks, drawing nothing. The operator's are checked by
  * `e2e/parity.instant.spec.ts`, which lists these paths too. Home is left out,
- * and Routing and API keys leave out their traffic: those reads cover up to a
- * month of usage, so they wait for the page to be opened.
+ * and People, Routing and API keys leave out their traffic: those reads cover up
+ * to a month of usage, so they wait for the page to be opened.
  */
 export const PAGE_READS: Partial<
   Record<NavPath, () => Promise<{ default: ComponentType }>>

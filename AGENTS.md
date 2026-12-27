@@ -48,4 +48,5 @@ Root `CLAUDE.md` is a `@AGENTS.md` import; always edit `AGENTS.md`, never `CLAUD
 - **User merge**: Every table with a foreign key to `users.user_id` needs a merge listener (`tests/integration/test_user_merge.py`).
 - **Home**: Keeps the Team budget figure and the Needs attention band, which upstream dropped, so `spend.organization` in `useSpend.ts` and `spend/pace.ts` stay too.
 - **Dashboard swipe**: `web/src/app/useDrawerSwipe.ts` opens the phone menu on a sideways swipe, unless the touch starts on something that pans sideways itself. A chart's drag selection opts out by leaving `pan-x` out of `touch-action`.
+- **Read-ahead**: Pointing at a sidebar row never reads usage, so `PAGE_READS` in `web/src/app/nav/pageReads.ts` leaves Home out, and People, Routing and API keys read theirs on the click. A touch reads nothing ahead, since it may start a swipe. `web/e2e/parity.instant.spec.ts` checks both.
 - **Left out on purpose**: feedback forwarding, the retired `/v1` 404 router and the GitHub star prompt.

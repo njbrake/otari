@@ -57,6 +57,7 @@ const BESIDE =
 // Each reads up to a month of usage, too much to run for a page nobody may open.
 const ON_CLICK: Record<string, RegExp> = {
   "/": /\/api\//,
+  "/people": /\/usage\/summary\?|\/traces\//,
   "/routing": /\/routing-policies\/traffic|\/automatic-fallbacks/,
   "/keys": /\/usage\/summary\?|\/keys\/routing\?/,
 }
@@ -83,6 +84,7 @@ test.describe("the rail", () => {
         await requests.settle()
         const before = new Set(requests.urls)
         const hovered = requests.urls.slice(atRest)
+        const atPress = requests.urls.length
         const onClick = ON_CLICK[path]
         const waits = (url: string) => onClick?.test(url) ?? false
 
@@ -106,7 +108,9 @@ test.describe("the rail", () => {
         if (onClick) {
           expect
             .soft(
-              requests.urls.some(waits),
+              requests.urls
+                .slice(atPress)
+                .some((url) => waits(url) && !BESIDE.test(url)),
               `${path} read its usage once opened`,
             )
             .toBe(true)

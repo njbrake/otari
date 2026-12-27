@@ -89,7 +89,7 @@ function mockMatchMedia(matches: boolean, options: { legacy?: boolean } = {}) {
   return { mql, listeners }
 }
 
-/** The expanded width the shell publishes for the rail . */
+/** The expanded width the shell publishes for the rail. */
 function railWidth(container: HTMLElement): string {
   return (
     container
