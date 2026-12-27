@@ -108,6 +108,7 @@ def test_reading_without_tracing_names_the_environment_variable(
         "allocated_blocks",
         "gc_count",
         "top_types",
+        "frozen_objects",
         "tracemalloc",
         "tracemalloc_hint",
         "trim",

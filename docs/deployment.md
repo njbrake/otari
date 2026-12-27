@@ -108,7 +108,8 @@ list, up to 100.
 | `mallinfo` | glibc's allocator state: `uordblks` in use, `fordblks` free, `arena` and `hblkhd` obtained from the kernel, `keepcost` trimmable at the top of the heap. Null unless `allocator` is `glibc`. |
 | `jemalloc` | jemalloc's counters: `allocated` in use, `active` in pages holding it, `resident` and `mapped` from the kernel, `retained` unmapped but kept. Null unless `allocator` is `jemalloc`. |
 | `allocated_blocks`, `gc_count` | Python's allocated block count and the collector's generation counters. |
-| `top_types` | The most numerous live objects the collector tracks, by type. |
+| `top_types` | The most numerous live objects the collector tracks, by type. Leaves out `frozen_objects`, so compare it only between readings with a similar count. |
+| `frozen_objects` | Live objects exempt from collection: most of what startup and the model catalog hold, from a few seconds after the start. |
 | `tracemalloc` | Traced `current_bytes` and `peak_bytes`, `top_allocations` by `file:line`, `top_files` by file (what each package holds), and `top_growth` since the baseline. Null, with a `tracemalloc_hint`, unless tracing. |
 | `trim` | The result of `?trim=true`: RSS before and after `malloc_trim(0)`. Null when not requested or unless `allocator` is `glibc`. |
 

@@ -80,6 +80,8 @@ class MemoryDiagnostics(BaseModel):
     allocated_blocks: int
     gc_count: tuple[int, int, int]
     top_types: list[TypeCount]
+    """Leaves out the ``frozen_objects``, which the collector does not list."""
+    frozen_objects: int
     tracemalloc: TracemallocStats | None
     tracemalloc_hint: str | None
     trim: HeapTrim | None

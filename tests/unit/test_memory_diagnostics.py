@@ -1,5 +1,6 @@
 """Pure helpers behind the memory diagnostics endpoint."""
 
+import gc
 import os
 import subprocess
 import sys
@@ -11,6 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from gateway.schemas.platform import MemoryDiagnostics
 from gateway.services.platform import MemoryDiagnosticsService, _memory_diagnostics
 from gateway.services.platform._memory_diagnostics import (
     active_allocator,
@@ -270,3 +272,25 @@ def test_measure_survives_a_platform_without_proc_or_glibc(monkeypatch: pytest.M
     assert reading.mallinfo is None
     assert reading.trim is None
     assert len(reading.top_types) == 3
+
+
+def test_measure_counts_the_frozen_objects_its_types_leave_out() -> None:
+    class Held:
+        pass
+
+    held = [Held() for _ in range(50)]
+
+    def types(reading: MemoryDiagnostics) -> set[str]:
+        return {row.type for row in reading.top_types if "Held" in row.type}
+
+    service = MemoryDiagnosticsService()
+    before = service._measure(100_000, False, False)
+    gc.freeze()
+    try:
+        after = service._measure(100_000, False, False)
+    finally:
+        gc.unfreeze()
+
+    assert types(before)
+    assert not types(after)
+    assert after.frozen_objects >= before.frozen_objects + len(held)
