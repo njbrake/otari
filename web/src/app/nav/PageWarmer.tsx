@@ -8,6 +8,7 @@ import {
   Component,
   type ComponentType,
   createContext,
+  type PointerEvent,
   type ReactNode,
   useContext,
   useEffect,
@@ -27,9 +28,9 @@ const INTENT_DELAY_MS = 50
 const HOLD_MS = 5_000
 
 interface WarmRow {
-  onPointerEnter: () => void
+  onPointerEnter: (event: PointerEvent) => void
   onPointerLeave: () => void
-  onPointerDown: () => void
+  onPointerDown: (event: PointerEvent) => void
   onFocus: () => void
   onBlur: () => void
 }
@@ -44,11 +45,16 @@ export function useWarmRow(to: NavPath, isActive = false): Partial<WarmRow> {
   if (!warm || isActive || !PAGE_READS[to]) return {}
   const start = () => warm(to, INTENT_DELAY_MS)
   const stop = () => warm(null, 0)
+  // A touch may be the start of the swipe that closes the phone menu.
+  const isTouch = (event: PointerEvent) => event.pointerType === "touch"
   return {
-    onPointerEnter: start,
+    onPointerEnter: (event) => {
+      if (!isTouch(event)) start()
+    },
     onPointerLeave: stop,
-    // A touch has no hover before it, so the press is the first there is.
-    onPointerDown: () => warm(to, 0),
+    onPointerDown: (event) => {
+      if (!isTouch(event)) warm(to, 0)
+    },
     onFocus: start,
     onBlur: stop,
   }

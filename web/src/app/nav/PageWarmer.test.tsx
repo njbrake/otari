@@ -98,13 +98,22 @@ it("reads nothing for a row the pointer only crosses", async () => {
   expect(readKeys).not.toHaveBeenCalled()
 })
 
-it("reads at once on a press, which a touch opens with", async () => {
+it("reads at once on a press", async () => {
   draw()
   fireEvent.pointerDown(screen.getByText("/keys"))
   // The browser focuses a pressed link.
   fireEvent.focus(screen.getByText("/keys"))
   await wait(0)
   expect(readKeys).toHaveBeenCalledTimes(1)
+})
+
+it("reads nothing for a touch, which may be a swipe closing the menu", async () => {
+  draw()
+  const row = screen.getByText("/keys")
+  fireEvent.pointerEnter(row, { pointerType: "touch" })
+  fireEvent.pointerDown(row, { pointerType: "touch" })
+  await wait(1_000)
+  expect(readKeys).not.toHaveBeenCalled()
 })
 
 it("reads nothing for the row of the page on screen", async () => {

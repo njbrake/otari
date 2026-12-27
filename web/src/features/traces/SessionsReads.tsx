@@ -1,8 +1,10 @@
 import { useState } from "react"
+import { useObserveTableLayout } from "@/features/observe/observeTableLayout"
 import { readRememberedRange } from "@/features/observe/rememberedRange"
 import { DEFAULT_PAGE_SIZE } from "@/features/traces/SessionsPage"
 import { useTeamUsers } from "@/features/users/teamUsers"
 import { useOrganizationContext } from "@/shared/api/organizations"
+import { useSavedViews } from "@/shared/api/savedViews"
 import {
   type TraceFilters,
   useBreakGlassLog,
@@ -17,7 +19,10 @@ import {
   findPreset,
   SESSION_PRESETS,
 } from "@/shared/helpers/timeRange"
-import { useNarrowingWorkspace } from "@/shared/hooks/SelectedWorkspace"
+import {
+  useNarrowingWorkspace,
+  useSelectedWorkspace,
+} from "@/shared/hooks/SelectedWorkspace"
 
 const MINUTE_MS = 60_000
 
@@ -25,9 +30,12 @@ const MINUTE_MS = 60_000
 export default function SessionsReads() {
   const workspaceId = useNarrowingWorkspace()
   const isOwner = useOrganizationContext().data?.role === "owner"
+  const { selected } = useSelectedWorkspace()
   useWorkspaces()
   useTraceContentPolicy()
-  useTeamUsers()
+  const { isTeam } = useTeamUsers()
+  useSavedViews(selected?.workspace_id ?? "", "sessions")
+  useObserveTableLayout("sessions", isTeam)
   if (workspaceId === null) return null
   return (
     <>

@@ -50,9 +50,16 @@ function recordRequests(page: Page) {
 }
 
 // Asked for beside the page, which never waits on them: the first-run gate's
-// reads, and the Create API key dialog a page with that button gets ready.
+// reads, and the Create API key dialog the shell gets ready, with its owner field.
 const BESIDE =
-  /\/activation$|\/usage\/count\?|\/models\?workspace_id=|\/CreateKeyDialog-/
+  /\/activation$|\/usage\/count\?|\/models\?workspace_id=|\/(CreateKeyDialog|UserComboBox)-/
+
+// Each reads up to a month of usage, too much to run for a page nobody may open.
+const ON_CLICK: Record<string, RegExp> = {
+  "/": /\/api\//,
+  "/routing": /\/routing-policies\/traffic|\/automatic-fallbacks/,
+  "/keys": /\/usage\/summary\?|\/keys\/routing\?/,
+}
 
 test.describe("the rail", () => {
   test("has a page's code and data before the press", async ({ page }) => {
@@ -70,10 +77,14 @@ test.describe("the rail", () => {
         const row = nav(page).locator(`a[href="${path}"]`)
         await expect(row).toBeVisible()
         await requests.settle()
+        const atRest = requests.urls.length
 
         await row.hover()
         await requests.settle()
         const before = new Set(requests.urls)
+        const hovered = requests.urls.slice(atRest)
+        const onClick = ON_CLICK[path]
+        const waits = (url: string) => onClick?.test(url) ?? false
 
         await row.click()
         await expect(page).toHaveURL((url) => url.pathname === path)
@@ -81,11 +92,25 @@ test.describe("the rail", () => {
         expect
           .soft(
             requests.urls.filter(
-              (url) => !before.has(url) && !BESIDE.test(url),
+              (url) => !before.has(url) && !BESIDE.test(url) && !waits(url),
             ),
             `${path} asked for these only once opened (nav/pageReads.ts)`,
           )
           .toEqual([])
+        expect
+          .soft(
+            hovered.filter((url) => waits(url) && !BESIDE.test(url)),
+            `${path} asked for these before it was opened`,
+          )
+          .toEqual([])
+        if (onClick) {
+          expect
+            .soft(
+              requests.urls.some(waits),
+              `${path} read its usage once opened`,
+            )
+            .toBe(true)
+        }
       })
     }
   })
@@ -110,5 +135,66 @@ test.describe("the rail", () => {
     await page.clock.resume()
     await requests.settle()
     expect(requests.urls.filter((url) => url.includes(API_ROOT))).toEqual([])
+  })
+})
+
+test.describe("the phone menu", () => {
+  test.use({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  })
+
+  test("reads no page for the swipes that open and close it", async ({
+    page,
+  }) => {
+    await login(page)
+    const requests = recordRequests(page)
+    await page.goto("/routing")
+    await expect(page.getByRole("main")).toBeVisible()
+    await requests.settle()
+    requests.urls.length = 0
+
+    const touch = await page.context().newCDPSession(page)
+    const swipe = async (fromX: number, toX: number, y: number) => {
+      const steps = 8
+      await touch.send("Input.dispatchTouchEvent", {
+        type: "touchStart",
+        touchPoints: [{ x: fromX, y }],
+      })
+      // A finger rests before it moves, for longer than a pointer has to.
+      await page.waitForTimeout(120)
+      for (let step = 1; step <= steps; step++) {
+        await touch.send("Input.dispatchTouchEvent", {
+          type: "touchMove",
+          touchPoints: [{ x: fromX + ((toX - fromX) * step) / steps, y }],
+        })
+        await page.waitForTimeout(20)
+      }
+      await touch.send("Input.dispatchTouchEvent", {
+        type: "touchEnd",
+        touchPoints: [],
+      })
+    }
+
+    const row = nav(page).locator('a[href="/keys"]')
+    await expect(row).not.toBeInViewport()
+    await swipe(60, 300, 500)
+    await expect(row).toBeInViewport({ ratio: 1 })
+    // The drawer slides in, so its row is touched only once it has stopped.
+    await page.waitForTimeout(QUIET_MS)
+    const box = await row.boundingBox()
+    if (!box) throw new Error("the row has no box")
+    const y = box.y + box.height / 2
+    await swipe(box.x + box.width - 20, box.x + 10, y)
+    await expect(row).not.toBeInViewport()
+    await requests.settle()
+
+    await expect(page).toHaveURL(/\/routing$/)
+    expect(
+      requests.urls.filter(
+        (url) => url.includes(API_ROOT) && !BESIDE.test(url),
+      ),
+    ).toEqual([])
   })
 })
