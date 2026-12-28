@@ -23,6 +23,8 @@ on:
 
 jobs:
   review:
+    # A fork has no secrets for this, and its own release tags can fail agent-setup.
+    if: github.repository == 'mozilla-ai/otari'
     # Restricted to main. OTARI_API_KEY and otari-bot's private key live only
     # in this environment. Callers still pass them by name: a reusable workflow
     # resolves an environment secret the caller does not pass to "".
